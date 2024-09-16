@@ -3,18 +3,9 @@ version: "3.9"
 services:
 
   opcua:
-    image: "transpara/extractor_opcua:${OPCUA_TAG}"
-    container_name: extractor_opcua
+    image: "transpara/extractor-opcua:${OPCUA_TAG}"
+    container_name: extractor-opcua
     restart: unless-stopped 
-    environment:
-      - promURL=${TSTORE_URL}
-      - HOSTID=${HOST_ID}
-    logging: 
-      driver: syslog
-      options:
-        syslog-address: "udp://${SYSLOG_HOST}:514"
-        syslog-format: "rfc3164"
-        tag: "extractor_interface_opcua_${HOST_ID}"
 
 networks:
    default:
