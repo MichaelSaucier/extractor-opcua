@@ -1,6 +1,6 @@
 import asyncio
 from asyncua import Client
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException
 from app.core.config import settings
 from transpara import tlogging
 from contextlib import asynccontextmanager
@@ -104,11 +104,74 @@ async def get_available_items():
 
     return available_items
 
+
+# Function to get detailed item information from the provided Node IDs
+async def get_item_details():
+    item_details = []
+    
+    for node_id in monitored_items:
+        node = opcua_client.get_node(node_id)
+
+        # Retrieve various attributes for each node
+        node_id_str = str(node.nodeid)  # Full NodeId string
+        namespace_index = node.nodeid.NamespaceIndex
+        identifier_type = node.nodeid.NodeIdType.name
+        identifier = node.nodeid.Identifier  # Identifier directly
+        node_class = str(await node.read_node_class())
+        browse_name = str(await node.read_browse_name())
+        display_name = str((await node.read_display_name()).Text)
+
+        # Add retrieved attributes to the response
+        item_details.append({
+            "NodeId": node_id_str,
+            "NamespaceIndex": namespace_index,
+            "IdentifierType": identifier_type,
+            "Identifier": identifier,
+            "NodeClass": node_class,
+            "BrowseName": browse_name,
+            "DisplayName": display_name
+        })
+    
+    return item_details
+
+
+
+
+
 # FastAPI endpoint to get available items
 @root_router.get("/available-items")
 async def available_items():
     items = await get_available_items()
     return {"items": items}
+
+# FastAPI endpoint to validate items and retrieve detailed information
+@root_router.get("/validate-items")
+async def validate_items():
+    try:
+        if not opcua_client:
+            raise Exception("OPC UA client not connected")
+
+        # Fetch detailed information about the items
+        details = await get_item_details()
+
+        return {"status": "success", "items": details}
+    except Exception as e:
+        logger.terror(f"Error validating items: {str(e)}")
+        return {"status": "error", "message": str(e)}
+
+
+# Test connection to the OPC UA server
+@root_router.get("/test-connection")
+async def test_connection():
+    try:
+        test_client = Client(url=url)
+        await test_client.connect()
+        await test_client.disconnect()  # Close the connection once tested
+        return {"status": "Connection successful"}
+    except Exception as e:
+        logger.error(f"Failed to connect to OPC UA server: {e}")
+        raise HTTPException(status_code=500, detail="Failed to connect to OPC UA server")
+
 
 # Example FastAPI health check endpoint
 @root_router.get("/health")
