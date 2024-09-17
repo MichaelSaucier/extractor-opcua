@@ -4,6 +4,7 @@ from fastapi import FastAPI, APIRouter, HTTPException
 from app.core.config import settings
 from app.opcua_client import start_opcua_client, get_available_items, get_item_details
 from transpara import tlogging
+from transpara.internal.output_tstore import OutputTStore
 from contextlib import asynccontextmanager
 import logging
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,14 +21,30 @@ logger = tlogging.get_logger(__name__)
 # Using async lifespan for managing startup and shutdown events
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Initialize OutputTStore
+    logger.info("Initializing OutputTStore...")
+    output_tstore = OutputTStore(settings)
+    
     # Startup: Starting the OPC UA client
     logger.info("Starting OPC UA client in startup lifespan...")
-    task = asyncio.create_task(start_opcua_client())
-    yield
-    # Shutdown: Optionally handle any cleanup here if needed
-    logger.info("Application is shutting down.")
-    task.cancel()
-    await task
+    opcua_task = asyncio.create_task(start_opcua_client(output_tstore))
+    
+    # Start OutputTStore send data loop
+    tstore_task = asyncio.create_task(output_tstore.send_data_loop())
+    
+    try:
+        yield
+    finally:
+        # Cancel tasks on shutdown
+        logger.info("Shutting down the application, canceling tasks...")
+
+        opcua_task.cancel()  # Cancel the OPC UA client task
+        await opcua_task  # Ensure it finishes or cancels cleanly
+        
+        tstore_task.cancel()  # Cancel the OutputTStore send data loop
+        await tstore_task  # Ensure it finishes or cancels cleanly
+
+        logger.info("Application shut down completed.")
 
 root_router = APIRouter()
 
