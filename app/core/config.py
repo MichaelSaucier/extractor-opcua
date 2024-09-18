@@ -1,9 +1,10 @@
 from pydantic_settings import BaseSettings
+from transpara.internal.settings import BaseExtractorSettings
 from typing import Optional, Dict, Any
 from asyncua import ua
 
 # config.py
-class Settings(BaseSettings):
+class Settings(BaseExtractorSettings):
     LOG_LEVEL: Optional[str] = "TDEBUG"
     OPCUA_ENDPOINT_URL: str = "opc.tcp://192.168.1.5:53530/OPCUA/SimulationServer"
     SECURITY_MODE: str = "None" # Options: "None", "Sign", "SignAndEncrypt"

@@ -5,12 +5,26 @@ from transpara import tlogging
 from transpara.internal.output_tstore import OutputTStore
 from app.core.config import settings
 from typing import List, Dict
+from pprint import pformat
 import time
+import toml
+import sys
 
 logger = tlogging.get_logger(__name__)
 
 # Global OPC UA client to be reused across requests
 opcua_client = None
+
+
+def load_config(file_path):
+    """Load the configuration from a TOML file."""
+    try:
+        with open(file_path, 'r') as file:
+            config = toml.load(file)
+        return config
+    except Exception as e:
+        logger.terror(f"Failed to load configuration: {e}")
+        sys.exit(1)
 
 # Convert security mode and policy from string to asyncua enums
 def get_security_mode(mode: str):
@@ -41,8 +55,9 @@ class SubscriptionHandler:
     https://github.com/FreeOpcUa/opcua-asyncio/blob/master/asyncua/client/client.py#L732
     """
     # We need to pass output_tstore to the SubscriptionHandler class so that it can be used inside the datachange_notification() function
-    def __init__(self, output_tstore: OutputTStore):
+    def __init__(self, output_tstore: OutputTStore, server_name: str):
         self.output_tstore = output_tstore
+        self.server_name = server_name
     
     async def datachange_notification(self, node, val, data):
         """
@@ -50,7 +65,7 @@ class SubscriptionHandler:
         This method will be called when the Client received a data change message from the Server.
         """
         
-        logger.info(f"Node {node} has new value: {val}")
+        #logger.info(f"Node {node} has new value: {val}")
         
         # Retrieve various attributes for each node
         node_id_str = str(node)  # Full NodeId string
@@ -69,33 +84,28 @@ class SubscriptionHandler:
             "Identifier": identifier,
             "NodeClass": node_class,
             "BrowseName": browse_name,
-            "DisplayName": display_name
+            "DisplayName": display_name,
+            "Server": self.server_name
         }
-
+        #print(node_id_str)
         # Join the tags into a string with key=value pairs separated by commas
         tags_str = ",".join([f"{k}={v}" for k, v in tags.items()])
-
-        # Example: Output the result
-        logger.tdebug(f"Tags: {tags_str}")
         
         # Extracting timestamps from the data
         source_timestamp = data.monitored_item.Value.SourceTimestamp
-        #server_timestamp = data.ServerTimestamp
-        logger.tdebug(f"source_timestamp: {source_timestamp}")
-        
-
+        #server_timestamp = data.ServerTimestamp  
 
         # Enqueue the data into OutputTStore
-        # await self.output_tstore.enqueue_data(
-        #     metric=display_name.Text,  # You can customize the metric name here
-        #     value=val,  # The value from the data change
-        #     timestamp=int(time.time() * 1e9),  # Current timestamp in nanoseconds
-        #     labels=tags_str,
-        #     pytz=None  # Assuming no timezone handling is required
-        # )
+        await self.output_tstore.enqueue_data(
+            metric=display_name,  # You can customize the metric name here
+            value=val,  # The value from the data change
+            timestamp=source_timestamp,
+            labels=tags_str,
+            pytz=None  # Assuming no timezone handling is required
+        )
         
 
-async def monitor_values(client: Client, node_ids: list, output_tstore:OutputTStore):
+async def monitor_values(client: Client, node_ids: list, output_tstore:OutputTStore, server_name: str):
     """
     Monitors OPC UA node values and logs their changes.
     """
@@ -119,7 +129,7 @@ async def monitor_values(client: Client, node_ids: list, output_tstore:OutputTSt
                 logger.terror("No valid nodes to monitor.")
                 return
             
-            subscription = await client.create_subscription(500, SubscriptionHandler(output_tstore))
+            subscription = await client.create_subscription(500, SubscriptionHandler(output_tstore, server_name))
                    
             for node in nodes:
                 logger.info(f"Monitoring node: {node}")
@@ -135,16 +145,59 @@ async def monitor_values(client: Client, node_ids: list, output_tstore:OutputTSt
             logger.info("Canceling subscription")
             await subscription.delete()
 
+async def get_server_application_name(client: Client) -> str:
+    """
+    Retrieves the Application Name of the OPC UA server from its Endpoint Description.
+    """
+    try:
+        # Get the list of available endpoints
+        endpoints = await client.connect_and_get_server_endpoints()
+        
+        # Extract the ApplicationName from the first endpoint description
+        if endpoints and endpoints[0].Server.ApplicationName:
+            return endpoints[0].Server.ApplicationName.Text
+        else:
+            return "Unknown Server"
+    
+    except Exception as e:
+        logger.error(f"Error fetching server application name: {e}")
+        return "Unknown Server"
+
+
+
+
+
 async def start_opcua_client(output_tstore:OutputTStore):
     global opcua_client # Mark opcua_client as global to make it accessible across functions
     try:
+
+        # Load the configuration from opcua.conf
+        config = load_config('app/opcua.conf')
+        monitored_items = config['monitoredItems']
+        # Extract nodeIds from config
+        node_ids = [item['nodeId'] for item in monitored_items]
+
         # Create an OPC UA client and connect to the server
+
+        logger.info(f"")
         opcua_client = Client(url=settings.OPCUA_ENDPOINT_URL)
 
+        logger.info(f"""
+            ================= OPC UA Configuration =================
+            OPCUA Endpoint URL:     {settings.OPCUA_ENDPOINT_URL}
+            Security Mode:          {settings.SECURITY_MODE}
+            Security Policy:        {settings.SECURITY_POLICY}
+            User Identity Type:     {settings.USER_IDENTITY_TYPE}
+            Username:               {settings.USER_NAME or 'None (Anonymous)'}
+            Client Certificate:     {settings.CLIENT_CERTIFICATE_PATH or 'None'}
+            Private Key Path:       {settings.CLIENT_PRIVATE_KEY_PATH or 'None'}
+            
+            -------- Monitored Items --------
+            {pformat(monitored_items)}
+            =========================================================
+        """)
+
         # Apply security mode and policy
-        #print(get_security_policy(settings.SECURITY_POLICY))
-        #print(get_security_mode(settings.SECURITY_MODE))
-        # Aplicar modo de seguridad y política
         logger.info(f"Applying security mode {settings.SECURITY_MODE} and policy {settings.SECURITY_POLICY}")
         # Check if the security policy is not 'None', then certificate and private_key are required
         if settings.SECURITY_POLICY != "None":
@@ -165,21 +218,37 @@ async def start_opcua_client(output_tstore:OutputTStore):
         await opcua_client.connect()
         logger.info(f"OPC UA client connected to {settings.OPCUA_ENDPOINT_URL}")
         
+
+
+         # Fetch and log the server name
+        server_name = await get_server_application_name(opcua_client)
+        print(f"Connected to OPC UA Server: {server_name}")
+
         # Monitor values for the items defined in settings.MONITORED_ITEMS
-        await monitor_values(opcua_client, [item['nodeId'] for item in settings.MONITORED_ITEMS.values()], output_tstore)
+        await monitor_values(
+                opcua_client, 
+                node_ids, 
+                output_tstore,
+                server_name
+            )
+
     except asyncio.CancelledError:
         logger.terror("OPC UA client task was cancelled.")
         raise
+    except ConnectionError as ce:
+        logger.terror(f"Connection error: {ce}")
+        raise RuntimeError("Failed to connect to OPC UA server: ConnectionError") from ce
     except Exception as e:
         logger.terror(f"Failed to connect to OPC UA server: {e}")
-        raise HTTPException(status_code=500, detail="Failed to connect to OPC UA server")
+        raise RuntimeError("Failed to connect to OPC UA server") from e
     finally:
-        if opcua_client:
+        if opcua_client and opcua_client.uaclient._uasocket is not None:  # Ensure the client was successfully created
             try:
                 await opcua_client.disconnect()
                 logger.info("Client disconnected.")
             except Exception as e:
                 logger.terror(f"Error during client disconnection: {e}")
+
 
 
 async def browse_node(node):
@@ -255,12 +324,12 @@ async def get_item_details():
             node = opcua_client.get_node(node_id)
 
             # Retrieve various attributes for each node
-            node_id_str = str(node.nodeid)  # Full NodeId string
+            node_id_str = str(node)  # Full NodeId string
             namespace_index = node.nodeid.NamespaceIndex
             identifier_type = node.nodeid.NodeIdType.name
             identifier = node.nodeid.Identifier  # Identifier directly
-            node_class = str(await node.read_node_class())
-            browse_name = str(await node.read_browse_name())
+            node_class = str((await node.read_node_class()).name)
+            browse_name = str((await node.read_browse_name()).Name)
             display_name = str((await node.read_display_name()).Text)
 
             # Add retrieved attributes to the response

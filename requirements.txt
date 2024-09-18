@@ -3,3 +3,4 @@ transpara-sdk==0.40.0
 pydantic-settings==2.5.2
 asyncua==1.1.5 
 uvicorn==0.30.6
+toml==0.10.2 
