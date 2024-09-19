@@ -16,11 +16,6 @@ class Settings(BaseExtractorSettings):
     CLIENT_CERTIFICATE_PATH: Optional[str] = None #"path/to/certificate.pem"
     CLIENT_PRIVATE_KEY_PATH: Optional[str] = None #"path/to/private-key.pem"
     
-    MONITORED_ITEMS: Dict[str, Any] = {
-        "item1": {"name": "Pressure", "nodeId": "ns=3;i=1003"},
-        "item2": {"name": "Temperature", "nodeId": "ns=3;i=1005"}
-    }
-    
     class Config:
         case_sensitive = True
 

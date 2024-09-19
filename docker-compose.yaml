@@ -16,7 +16,6 @@ services:
       - CYCLE_SECONDS=${CYCLE_SECONDS}
       - TSYSTEM_HOST=${TSYSTEM_HOST}
       - SOURCE_TZ=${SOURCE_TZ}
-      - MAX_WORKERS=1
     restart: unless-stopped 
 
 
