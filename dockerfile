@@ -4,6 +4,9 @@ LABEL "Component"="opcua"
 LABEL "Module"="Interface"
 LABEL "Base"="tiangolo/uvicorn-gunicorn-fastapi:python3.11"
 
+ENV WORKERS=1
+
+
 COPY ./requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir --upgrade -r /app/requirements.txt
 COPY ./prestart.sh /app/prestart.sh

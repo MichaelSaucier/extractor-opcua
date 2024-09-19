@@ -1,14 +1,27 @@
 version: "3.9"
    
 services:
-
-  opcua:
+  extractor-opcua:
     image: "transpara/extractor-opcua:${OPCUA_TAG}"
-    container_name: extractor-opcua
+    container_name: extractor-${EXTRACTOR_PREFIX}
+    environment:
+      - VERSION=${OPCUA_TAG}
+      - OPCUA_ENDPOINT_URL=${OPCUA_ENDPOINT_URL}
+      - ID=${ID}
+      - EXTRACTOR_PREFIX=${EXTRACTOR_PREFIX}
+      - TSTORE_API_URL=${TSTORE_API_URL}
+      - TSTORE_FLUSH_INTERVAL_SECONDS=${TSTORE_FLUSH_INTERVAL_SECONDS}
+      - TSTORE_FLUSH_SIZE=${TSTORE_FLUSH_SIZE}
+      - OUTPUT_BATCH_SIZE=${OUTPUT_BATCH_SIZE}
+      - CYCLE_SECONDS=${CYCLE_SECONDS}
+      - TSYSTEM_HOST=${TSYSTEM_HOST}
+      - SOURCE_TZ=${SOURCE_TZ}
+      - MAX_WORKERS=1
     restart: unless-stopped 
+
 
 networks:
    default:
-      name: transpara
       external: true
+      name: transpara
 
