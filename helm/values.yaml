@@ -1,0 +1,51 @@
+# Global settings for the Helm chart
+global:
+  imagePullSecret: transpara-docker-secret  # Secret to pull Docker images
+  imagePullPolicy: Always                   # Image pull policy
+
+# OPC UA extractor settings
+tOpcua:
+  name: extractor-opcua
+  replicas: 1                               # Number of replicas for the deployment
+
+  image:
+    repository: transpara/extractor-opcua
+    tag: 0.179.0
+  config:
+    ID: 7eef
+    EXTRACTOR_PREFIX: opcua
+    TSTORE_API_URL: http://192.168.10.100/tstore/
+    TSTORE_FLUSH_INTERVAL_SECONDS: 10
+    TSTORE_FLUSH_SIZE: 100
+    OUTPUT_BATCH_SIZE: 20
+    CYCLE_SECONDS: 20
+    SOURCE_TZ: UTC
+    OPCUA_CONFIG: 
+      opcua_endpoint_url: opc.tcp://192.168.10.110:53530/OPCUA/SimulationServer
+      monitoredItems:
+      - name: ""
+        nodeId: "ns=3;i=1003"
+        default_tags:
+          source: "opcua_server"
+          location: "caracas"
+      - name: ""
+        nodeId: "ns=3;i=1001"
+      - name: ""
+        nodeId: "ns=3;i=1002"
+      - name: ""
+        nodeId: "ns=3;i=1004"
+      - name: ""
+        nodeId: "ns=3;i=1005"
+      - name: ""
+        nodeId: "ns=3;i=1006"
+      - name: ""
+        nodeId: "ns=3;i=1007"
+      monitoringParameters:
+        queueSize: 25
+        samplingInterval: 200
+      subscriptionParameters:
+        publishingInterval: 100
+      tstoreEndpoint: http://tstore-interface/tstore
+      tstoreWriteInterval: 10000
+      userIdentity:
+        type: Anonymous

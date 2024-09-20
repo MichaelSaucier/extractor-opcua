@@ -183,7 +183,7 @@ async def start_opcua_client(output_tstore:OutputTStore):
         config = load_config('app/opcua_config.yaml')
 
         # Extract necessary fields from config
-        opcua_endpoint_url = config.get('OPCUA_ENDPOINT_URL', 'opc.tcp://localhost:4840')  # Fallback to default if not found
+        opcua_endpoint_url = config.get('opcua_endpoint_url', 'opc.tcp://localhost:4840')  # Fallback to default if not found
         user_identity = config.get('userIdentity', {'type': 'Anonymous'})
         security_mode = config.get('securityMode', 'None')
         security_policy = config.get('securityPolicy', 'None')
