@@ -21,31 +21,40 @@ tOpcua:
     CYCLE_SECONDS: 20
     SOURCE_TZ: UTC
     OPCUA_CONFIG: 
-      opcua_endpoint_url: opc.tcp://192.168.10.110:53530/OPCUA/SimulationServer
-      monitoredItems:
-      - name: ""
-        nodeId: "ns=3;i=1003"
-        default_tags:
-          source: "opcua_server"
-          location: "caracas"
-      - name: ""
-        nodeId: "ns=3;i=1001"
-      - name: ""
-        nodeId: "ns=3;i=1002"
-      - name: ""
-        nodeId: "ns=3;i=1004"
-      - name: ""
-        nodeId: "ns=3;i=1005"
-      - name: ""
-        nodeId: "ns=3;i=1006"
-      - name: ""
-        nodeId: "ns=3;i=1007"
-      monitoringParameters:
-        queueSize: 25
-        samplingInterval: 200
-      subscriptionParameters:
-        publishingInterval: 100
-      tstoreEndpoint: http://tstore-interface/tstore
-      tstoreWriteInterval: 10000
+      ## OPC UA CONFIGURATION
+      opcua_endpoint_url: opc.tcp://192.168.10.110000:53530/OPCUA/SimulationServer
+      # securityMode: SignAndEncrypt
+      # securityPolicy: Basic256Sha256
+      # userIdentity:
+      #   type: UserName
+      #   userName: user1
+      #   password: password1
       userIdentity:
         type: Anonymous
+      monitoringParameters:
+        samplingInterval: 200
+        queueSize: 25
+      subscriptionParameters:
+        publishingInterval: 100
+      # Node ID configuration
+      # name          - field name to use in the output (optional)
+      # nodeId        - Node ID, contains namespace, identifier type, and identifier. Example nodeId = "ns=3;i=1003"
+      # default_tags  - extra tags to be added to the output metric (optional)
+      monitoredItems:
+        - name: ""
+          nodeId: "ns=3;i=1003"
+          default_tags:
+            source: "opcua_server"
+            location: "caracas"
+        - name: ""
+          nodeId: "ns=3;i=1001"
+        - name: ""
+          nodeId: "ns=3;i=1002"
+        - name: ""
+          nodeId: "ns=3;i=1004"
+        - name: ""
+          nodeId: "ns=3;i=1005"
+        - name: ""
+          nodeId: "ns=3;i=1006"
+        - name: ""
+          nodeId: "ns=3;i=1007"
