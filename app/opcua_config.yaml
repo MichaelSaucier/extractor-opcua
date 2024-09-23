@@ -1,44 +1,37 @@
-## OPC
+## OPC UA CONFIGURATION
 opcua_endpoint_url: opc.tcp://192.168.10.110000:53530/OPCUA/SimulationServer
-
-# securityMode: SignAndEncrypt
-# securityPolicy: Basic256Sha256
-
-# userIdentity:
+# security_mode: SignAndEncrypt
+# security_policy: Basic256Sha256
+# user_identity:
 #   type: UserName
-#   userName: user1
+#   user_name: user1
 #   password: password1
-
-userIdentity:
-   type: Anonymous
-
-monitoringParameters:
-  samplingInterval: 200
-  queueSize: 25
-subscriptionParameters:
-  publishingInterval: 100
-
-
+user_identity:
+  type: Anonymous
+monitoring_parameters:
+  sampling_interval: 200
+  queue_size: 25
+subscription_parameters:
+  publishing_interval: 100
 # Node ID configuration
 # name          - field name to use in the output (optional)
-# nodeId        - Node ID, contains namespace, identifier type, and identifier. Example nodeId = "ns=3;i=1003"
+# node_id       - Node ID, contains namespace, identifier type, and identifier. Example node_id = "ns=3;i=1003"
 # default_tags  - extra tags to be added to the output metric (optional)
-
-monitoredItems:
+monitored_items:
   - name: ""
-    nodeId: "ns=3;i=1003"
+    node_id: "ns=3;i=1003"
     default_tags:
       source: "opcua_server"
       location: "caracas"
   - name: ""
-    nodeId: "ns=3;i=1001"
+    node_id: "ns=3;i=1001"
   - name: ""
-    nodeId: "ns=3;i=1002"
+    node_id: "ns=3;i=1002"
   - name: ""
-    nodeId: "ns=3;i=1004"
+    node_id: "ns=3;i=1004"
   - name: ""
-    nodeId: "ns=3;i=1005"
+    node_id: "ns=3;i=1005"
   - name: ""
-    nodeId: "ns=3;i=1006"
+    node_id: "ns=3;i=1006"
   - name: ""
-    nodeId: "ns=3;i=1007"
+    node_id: "ns=3;i=1007"

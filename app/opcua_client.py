@@ -184,19 +184,19 @@ async def start_opcua_client(output_tstore:OutputTStore):
 
         # Extract necessary fields from config
         opcua_endpoint_url = config.get('opcua_endpoint_url', 'opc.tcp://localhost:4840')  # Fallback to default if not found
-        user_identity = config.get('userIdentity', {'type': 'Anonymous'})
-        security_mode = config.get('securityMode', 'None')
-        security_policy = config.get('securityPolicy', 'None')
-        monitoring_params = config.get('monitoringParameters', {})
-        subscription_params = config.get('subscriptionParameters', {})
+        user_identity = config.get('user_identity', {'type': 'Anonymous'})
+        security_mode = config.get('security_mode', 'None')
+        security_policy = config.get('security_policy', 'None')
+        monitoring_params = config.get('monitoring_parameters', {})
+        subscription_params = config.get('subscription_parameters', {})
 
-        monitored_items = config['monitoredItems']  # Load monitoredItems as before
-        node_ids = [item['nodeId'] for item in monitored_items]
+        monitored_items = config['monitored_items']  # Load monitoredItems as before
+        node_ids = [item['node_id'] for item in monitored_items]
 
         # Monitoring parameters
-        sampling_interval = monitoring_params.get('samplingInterval', 200)
-        queue_size = monitoring_params.get('queueSize', 25)
-        publishing_interval = subscription_params.get('publishingInterval', 100)
+        sampling_interval = monitoring_params.get('sampling_interval', 200)
+        queue_size = monitoring_params.get('queue_size', 25)
+        publishing_interval = subscription_params.get('publishing_interval', 100)
 
         logger.info(f"Monitoring parameters: Sampling Interval={sampling_interval}, Queue Size={queue_size}")
         logger.info(f"Subscription parameters: Publishing Interval={publishing_interval}")
@@ -211,7 +211,7 @@ async def start_opcua_client(output_tstore:OutputTStore):
             Security Mode:          {security_mode}
             Security Policy:        {security_policy}
             User Identity Type:     {user_identity.get('type')}
-            Username:               {user_identity.get('userName', 'None (Anonymous)')}
+            Username:               {user_identity.get('user_name', 'None (Anonymous)')}
             Client Certificate:     {user_identity.get('certificateDataPemString', 'None')}
             Private Key Path:       {user_identity.get('privateKey', 'None')}
             
@@ -224,7 +224,7 @@ async def start_opcua_client(output_tstore:OutputTStore):
         user_token_type = user_identity.get('type', 'Anonymous')
         if user_token_type == "UserName":
             # UserName case
-            username = user_identity.get('userName', '')
+            username = user_identity.get('user_name', '')
             password = user_identity.get('password', '')
             opcua_client.set_user(username, password)
             logger.info(f"Using UserName: {username}")

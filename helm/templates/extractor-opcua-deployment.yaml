@@ -21,7 +21,7 @@ spec:
               name: {{ .Values.tOpcua.name }}-config
           volumeMounts:
           - name: config-volume
-            mountPath: /app/opcua_config.yaml
+            mountPath: /app/app/opcua_config.yaml
             subPath: opcua_config.yaml
       volumes:
         - name: config-volume
