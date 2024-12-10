@@ -191,6 +191,12 @@ async def start_opcua_client(output_tstore:OutputTStore):
         subscription_params = config.get('subscription_parameters', {})
 
         monitored_items = config['monitored_items']  # Load monitoredItems as before
+
+        # Check if there are no monitored items and log an appropriate message
+        if not monitored_items:
+            logger.warning("No monitored items found. Skipping monitoring.")
+            return
+        
         node_ids = [item['node_id'] for item in monitored_items]
 
         # Monitoring parameters
@@ -407,4 +413,3 @@ async def get_item_details():
             })
     
     return item_details
-

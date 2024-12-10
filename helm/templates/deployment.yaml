@@ -1,7 +1,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .Values.tOpcua.name }}
+  name: {{ .Values.tOpcua.name }}-extractoropcua
 spec:
   selector:
     matchLabels:
@@ -19,6 +19,8 @@ spec:
           envFrom:
           - configMapRef:
               name: {{ .Values.tOpcua.name }}-config
+          ports:
+{{ toYaml .Values.tOpcua.ports | indent 10 }}
           volumeMounts:
           - name: config-volume
             mountPath: /app/app/opcua_config.yaml

@@ -1,5 +1,5 @@
 fastapi==0.114.2
-transpara-sdk==0.40.0
+transpara-sdk==0.41.0
 pydantic-settings==2.5.2
 asyncua==1.1.5 
 uvicorn==0.30.6

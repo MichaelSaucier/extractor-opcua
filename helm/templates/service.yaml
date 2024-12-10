@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.tOpcua.name }}-extractoropcua
+spec:
+  selector:
+    app: {{ .Values.tOpcua.name }}
+  type: {{ .Values.tOpcua.service.type }}
+  ports:
+{{ toYaml .Values.tOpcua.service.ports | indent 4 }}

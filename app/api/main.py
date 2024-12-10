@@ -1,0 +1,31 @@
+from pathlib import Path
+from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi.responses import RedirectResponse
+
+from app.core.config import settings
+from fastapi.middleware.cors import CORSMiddleware
+from app.api.routers.tests import router
+
+
+root_router = APIRouter()
+app = FastAPI(  title="Transpara OPC UA Extractor", 
+                version=settings.VERSION,
+                root_path=settings.BASE_PATH
+                )
+
+@root_router.get("/", status_code=200, include_in_schema=False)
+async def root():
+        return RedirectResponse(url=f'{settings.BASE_PATH}/docs')
+
+
+app.include_router(router)
+app.include_router(root_router)
+        
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)

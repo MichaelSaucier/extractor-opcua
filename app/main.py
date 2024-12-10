@@ -1,105 +1,81 @@
 import asyncio
-from asyncua import Client, ua
-from fastapi import FastAPI, APIRouter, HTTPException
-from app.core.config import settings
-from app.opcua_client import start_opcua_client, get_available_items, get_item_details
-from transpara import tlogging
-from transpara.internal.output_tstore import OutputTStore
 from contextlib import asynccontextmanager
 import logging
-from fastapi.middleware.cors import CORSMiddleware
+from app.core.config import settings
+from app.core.operation_mode import OperationMode
+from app.opcua_client import start_opcua_client
+from transpara import tlogging
+from transpara.internal.output_tstore import OutputTStore
 
-# Set the log level for asyncua to WARNING
+# Configure logging levels
 logging.getLogger('asyncua').setLevel(logging.WARNING)
-
-# Set the log Level for this app
 tlogging.set_log_level(settings.LOG_LEVEL)
 logger = tlogging.get_logger(__name__)
 
-
-# FastAPI startup event to trigger the OPC UA client when the app starts
-# Using async lifespan for managing startup and shutdown events
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def manage_resources():
+    """
+    Context manager for managing application resources such as OutputTStore and OPC UA client.
+    """
+    logger.info("Initializing application resources...")
+
     # Initialize OutputTStore
-    logger.info("Initializing OutputTStore...")
     output_tstore = OutputTStore(settings)
-    
-    # Startup: Starting the OPC UA client
-    logger.info("Starting OPC UA client in startup lifespan...")
+
+    # Start OPC UA client and OutputTStore loop as background tasks
     opcua_task = asyncio.create_task(start_opcua_client(output_tstore))
-    
-    # Start OutputTStore send data loop
     tstore_task = asyncio.create_task(output_tstore.send_data_loop())
-    
+
     try:
-        yield
+        yield  # Application logic runs here
     finally:
-        # Cancel tasks on shutdown
-        logger.info("Shutting down the application, canceling tasks...")
-
-        opcua_task.cancel()  # Cancel the OPC UA client task
-        await opcua_task  # Ensure it finishes or cancels cleanly
+        logger.info("Shutting down application resources...")
         
-        tstore_task.cancel()  # Cancel the OutputTStore send data loop
-        await tstore_task  # Ensure it finishes or cancels cleanly
+        # Cancel and clean up tasks
+        opcua_task.cancel()
+        tstore_task.cancel()
+        await asyncio.gather(opcua_task, tstore_task, return_exceptions=True)
+        
+        logger.info("Application shutdown completed.")
 
-        logger.info("Application shut down completed.")
-
-root_router = APIRouter()
-
-# FastAPI app instance
-app = FastAPI(
-        title="Transpara OPC UA Extractor", 
-        lifespan=lifespan
-    )
-
-# FastAPI endpoint to get available items
-@root_router.get("/available-items")
-async def available_items():
-    items = await get_available_items()
-    return {"items": items}
-
-# FastAPI endpoint to validate items and retrieve detailed information
-@root_router.get("/validate-items")
-async def validate_items():
+async def main():
+    """
+    Entry point for the application, managing its lifecycle.
+    """
     try:
-
-        # Fetch detailed information about the items
-        details = await get_item_details()
-
-        return {"status": "success", "items": details}
+        async with manage_resources():
+            while True:  # Keep the application running
+                await asyncio.sleep(1)  # Prevent CPU overuse
+    except asyncio.CancelledError:
+        logger.info("Main application loop was cancelled.")
     except Exception as e:
-        logger.terror(f"Error validating items: {str(e)}")
-        return {"status": "error", "message": str(e)}
+        logger.critical(f"Unexpected error in main application loop: {e}")
+        raise
 
-
-# Test connection to the OPC UA server
-@root_router.get("/test-connection")
-async def test_connection():
+if __name__ == "__main__":
     try:
-        test_client = Client(url=settings.OPCUA_ENDPOINT_URL)
-        await test_client.connect()
-        await test_client.disconnect()  # Close the connection once tested
-        return {"status": "Connection successful"}
+        logger.info("Starting the application...")
+        
+        # Validate and retrieve the operation mode
+        try:
+            operation_mode = OperationMode(settings.OPERATION_MODE)
+            logger.info(f"Operation mode set to: {operation_mode.name}")
+        except ValueError as e:
+            logger.error(f"Invalid operation mode: {settings.OPERATION_MODE}")
+            raise ValueError(f"Invalid operation mode: {settings.OPERATION_MODE}") from e
+
+        # Execute based on operation mode
+        if operation_mode is OperationMode.ACTIVE:
+            logger.info("Running in ACTIVE mode.")
+            asyncio.run(main())
+        elif operation_mode is OperationMode.CONFIG:
+            logger.info("Running in CONFIG mode.")
+            logger.tdebug("Container is in config mode.")
+    except KeyboardInterrupt:
+        logger.warning("Application interrupted by user.")
     except Exception as e:
-        logger.error(f"Failed to connect to OPC UA server: {e}")
-        raise HTTPException(status_code=500, detail="Failed to connect to OPC UA server")
+        logger.critical(f"Unexpected error: {e}", exc_info=True)
+        raise
+    finally:
+        logger.info("Application shutdown complete.")
 
-
-# Example FastAPI health check endpoint
-@root_router.get("/health")
-async def health_check():
-    return {"status": "OK"}
-
-
-# Include the router in the FastAPI app
-app.include_router(root_router)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)

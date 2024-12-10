@@ -10,7 +10,7 @@ tOpcua:
 
   image:
     repository: transpara/extractor-opcua
-    tag: 0.179.0
+    tag: kube-test
   config:
     ID: 7eef
     EXTRACTOR_PREFIX: opcua
@@ -20,6 +20,8 @@ tOpcua:
     OUTPUT_BATCH_SIZE: 20
     CYCLE_SECONDS: 20
     SOURCE_TZ: UTC
+    OPERATION_MODE: "CONFIG_MODE"
+    BASE_PATH: "/api/v1"
     OPCUA_CONFIG: 
       ## OPC UA CONFIGURATION
       opcua_endpoint_url: opc.tcp://192.168.10.110:53530/OPCUA/SimulationServer
@@ -58,3 +60,11 @@ tOpcua:
           node_id: "ns=3;i=1006"
         - name: ""
           node_id: "ns=3;i=1007"
+  ports:
+    - containerPort: 8000
+  service:
+    type: ClusterIP
+    ports:
+      - protocol: TCP
+        port: 8000
+        targetPort: 8000

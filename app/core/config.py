@@ -15,6 +15,8 @@ class Settings(BaseExtractorSettings):
     USER_PASSWORD: Optional[str] = None
     CLIENT_CERTIFICATE_PATH: Optional[str] = None #"path/to/certificate.pem"
     CLIENT_PRIVATE_KEY_PATH: Optional[str] = None #"path/to/private-key.pem"
+    OPERATION_MODE: str = "CONFIG_MODE"
+    BASE_PATH: str = "/api/v1"
     
     class Config:
         case_sensitive = True
