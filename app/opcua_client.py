@@ -1,32 +1,24 @@
+# Standard library imports
 import asyncio
+import base64
+from pprint import pformat
+
+# Third-party library imports
 from asyncua import Client, ua
-from fastapi import HTTPException
+
+# Local application imports
+from app.core.config import settings
 from transpara import tlogging
 from transpara.internal.output_tstore import OutputTStore
-from app.core.config import settings
+
+# Typing imports
 from typing import List, Dict
-from pprint import pformat
-import time
-import toml
-import base64
-import yaml
-import sys
+
 
 logger = tlogging.get_logger(__name__)
 
 # Global OPC UA client to be reused across requests
 opcua_client = None
-
-
-def load_config(file_path):
-    """Load the configuration from a YAML file."""
-    try:
-        with open(file_path, 'r') as file:
-            config = yaml.safe_load(file)  # Load the YAML content as a dictionary
-        return config
-    except Exception as e:
-        logger.terror(f"Failed to load configuration: {e}")
-        sys.exit(1)
 
 # Convert security mode and policy from string to asyncua enums
 def get_security_mode(mode: str):
@@ -176,40 +168,68 @@ async def get_server_application_name(client: Client) -> str:
         logger.error(f"Error fetching server application name: {e}")
         return "Unknown Server"
 
-async def start_opcua_client(output_tstore:OutputTStore):
-    global opcua_client # Mark opcua_client as global to make it accessible across functions
+async def create_opcua_client(config: dict) -> Client:
+    """
+    Creates and returns a configured OPC UA client.
+    
+    Args:
+        config (dict): The OPC UA configuration dictionary.
+
+    Returns:
+        Client: A configured and connected OPC UA client instance.
+    """
+    opcua_endpoint_url = config.get('opcua_endpoint_url', 'opc.tcp://localhost:4840')
+    user_identity = config.get('user_identity', {'type': 'Anonymous'})
+    security_mode = config.get('security_mode', 'None')
+    security_policy = config.get('security_policy', 'None')
+
     try:
-        # Load the configuration from opcua_config.yaml
-        config = load_config('app/opcua_config.yaml')
+        # Create OPC UA client
+        client = Client(url=opcua_endpoint_url)
 
-        # Extract necessary fields from config
-        opcua_endpoint_url = config.get('opcua_endpoint_url', 'opc.tcp://localhost:4840')  # Fallback to default if not found
-        user_identity = config.get('user_identity', {'type': 'Anonymous'})
-        security_mode = config.get('security_mode', 'None')
-        security_policy = config.get('security_policy', 'None')
-        monitoring_params = config.get('monitoring_parameters', {})
-        subscription_params = config.get('subscription_parameters', {})
+        logger.info(f"Setting up OPC UA Client with endpoint: {opcua_endpoint_url}")
 
-        monitored_items = config['monitored_items']  # Load monitoredItems as before
+        # Handle user identity
+        user_token_type = user_identity.get('type', 'Anonymous')
+        if user_token_type == "UserName":
+            # UserName case
+            username = user_identity.get('user_name', '')
+            password = user_identity.get('password', '')
+            client.set_user(username, password)
+            logger.info(f"Using UserName: {username}")
+        elif user_token_type == "Certificate":
+            # Certificate case
+            certificate_pem = user_identity.get('certificateDataPemString', '')
+            private_key = user_identity.get('privateKey', '')
+            if certificate_pem and private_key:
+                # Assuming the certificate PEM is already in PEM format, otherwise you might need to convert it.
+                certificate_der = base64.b64decode(certificate_pem)  # Convert PEM to DER (if necessary)
+                client.set_security_string(
+                    private_key=private_key,
+                    certificate=certificate_der
+                )
+                logger.info("Using Certificate for authentication")
+            else:
+                logger.error("Certificate or private key not provided.")
+                raise RuntimeError("Missing certificate or private key for Certificate-based authentication")
+        elif user_token_type == "Anonymous":
+            # Anonymous case, no further action required
+            logger.info("Using Anonymous authentication")
+        else:
+            logger.error(f"Unsupported user identity type: {user_token_type}")
+            raise ValueError(f"Unsupported user identity type: {user_token_type}")
 
-        # Check if there are no monitored items and log an appropriate message
-        if not monitored_items:
-            logger.warning("No monitored items found. Skipping monitoring.")
-            return
-        
-        node_ids = [item['node_id'] for item in monitored_items]
-
-        # Monitoring parameters
-        sampling_interval = monitoring_params.get('sampling_interval', 200)
-        queue_size = monitoring_params.get('queue_size', 25)
-        publishing_interval = subscription_params.get('publishing_interval', 100)
-
-        logger.info(f"Monitoring parameters: Sampling Interval={sampling_interval}, Queue Size={queue_size}")
-        logger.info(f"Subscription parameters: Publishing Interval={publishing_interval}")
-
-
-        # Create OPC UA Client with the endpoint URL from the config
-        opcua_client = Client(url=opcua_endpoint_url)
+        # Apply security mode and policy
+        # Check if the security policy is not 'None', then certificate and private_key are required
+        if security_policy != "None":
+            await client.set_security(
+                policy=get_security_policy(security_policy),
+                mode=get_security_mode(security_mode),
+                certificate=user_identity.get('certificateDataPemString'),
+                private_key=user_identity.get('privateKey')
+            )
+        else: 
+            logger.info("No security mode is applied.")
 
         logger.info(f"""
             ================= OPC UA Configuration =================
@@ -220,61 +240,62 @@ async def start_opcua_client(output_tstore:OutputTStore):
             Username:               {user_identity.get('user_name', 'None (Anonymous)')}
             Client Certificate:     {user_identity.get('certificateDataPemString', 'None')}
             Private Key Path:       {user_identity.get('privateKey', 'None')}
-            
-            -------- Monitored Items --------
+            =========================================================
+        """)
+
+        # Connect to client with retries
+        await connect_with_retries(client)
+        logger.info(f"Successfully connected to OPC UA server at {opcua_endpoint_url}")
+
+        return client
+    except ConnectionError as ce:
+        logger.terror(f"Connection error: {ce}")
+        raise RuntimeError("Failed to connect to OPC UA server: ConnectionError") from ce
+    except Exception as e:
+        logger.terror(f"Failed to create and connect OPC UA client: {e}")
+        raise RuntimeError("Failed to create OPC UA client") from e
+
+
+async def start_opcua_client(output_tstore:OutputTStore):
+    """
+    Starts the OPC UA client and monitors the values of configured nodes.
+    
+    Args:
+        output_tstore (OutputTStore): Instance to handle data storage.
+    """
+    global opcua_client # Mark opcua_client as global to make it accessible across functions
+    try:
+        # Access the configuration from settings
+        config = settings.OPCUA_CONFIG
+        if not config:
+            raise RuntimeError("OPC UA configuration is not loaded or is invalid.")
+        
+        # Retrieve monitored items and validate
+        monitored_items = config.get('monitored_items', [])
+        if not monitored_items:
+            logger.terror("No monitored items found. Skipping monitoring.")
+            return
+        
+        node_ids = [item['node_id'] for item in monitored_items]
+
+        logger.info(f"""
+            ================= OPC UA  Monitored Items ===============
             {pformat(monitored_items)}
             =========================================================
         """)
 
-        # Handle user identity
-        user_token_type = user_identity.get('type', 'Anonymous')
-        if user_token_type == "UserName":
-            # UserName case
-            username = user_identity.get('user_name', '')
-            password = user_identity.get('password', '')
-            opcua_client.set_user(username, password)
-            logger.info(f"Using UserName: {username}")
+        # Monitoring parameters
+        monitoring_params = config.get('monitoring_parameters', {})
+        subscription_params = config.get('subscription_parameters', {})
+        sampling_interval = monitoring_params.get('sampling_interval', 200)
+        queue_size = monitoring_params.get('queue_size', 25)
+        publishing_interval = subscription_params.get('publishing_interval', 100)
 
-        elif user_token_type == "Certificate":
-            # Certificate case
-            certificate_pem = user_identity.get('certificateDataPemString', '')
-            private_key = user_identity.get('privateKey', '')
-            if certificate_pem and private_key:
-                # Assuming the certificate PEM is already in PEM format, otherwise you might need to convert it.
-                certificate_der = base64.b64decode(certificate_pem)  # Convert PEM to DER (if necessary)
-                opcua_client.set_security_string(
-                    private_key=private_key,
-                    certificate=certificate_der
-                )
-                logger.info("Using Certificate for authentication")
-            else:
-                logger.error("Certificate or private key not provided.")
-                raise RuntimeError("Missing certificate or private key for Certificate-based authentication")
-        
-        elif user_token_type == "Anonymous":
-            # Anonymous case, no further action required
-            logger.info("Using Anonymous authentication")
+        logger.info(f"Monitoring parameters: Sampling Interval={sampling_interval}, Queue Size={queue_size}")
+        logger.info(f"Subscription parameters: Publishing Interval={publishing_interval}")
 
-        else:
-            logger.error(f"Unsupported user identity type: {user_token_type}")
-            raise RuntimeError(f"Unsupported user identity type: {user_token_type}")
-
-        # Apply security mode and policy
-        # Check if the security policy is not 'None', then certificate and private_key are required
-        if security_policy != "None":
-            await opcua_client.set_security(
-                policy=get_security_policy(security_policy),
-                mode=get_security_mode(security_mode),
-                certificate=user_identity.get('certificateDataPemString'),
-                private_key=user_identity.get('privateKey')
-            )
-        
-        else: 
-            logger.info("No security mode is applied.")
-        
-        #connect to client    
-        await connect_with_retries(opcua_client)  # Retry connection if it fails
-        logger.info(f"OPC UA client connected to {opcua_endpoint_url}")
+        # Create and connect the OPC UA client
+        opcua_client = await create_opcua_client(config)
 
         # Fetch and log the server name
         server_name = await get_server_application_name(opcua_client)
@@ -366,18 +387,39 @@ async def get_available_items() -> List[Dict[str, str]]:
 
 
 # Function to get detailed item information from the provided Node IDs with error handling
-async def get_item_details():
+async def get_item_details(temp_client: Client = None):
+    """
+    Retrieve detailed information for monitored items.
+
+    Args:
+        temp_client (Client): An optional temporary OPC UA client. If provided, it will be used.
+                              Otherwise, the global client (`opcua_client`) will be used.
+
+    Returns:
+        list: A list of dictionaries containing details for each monitored item.
+    """
     item_details = []
 
-    for item in settings.MONITORED_ITEMS.values():
-        node_id = item['nodeId']
-        try:
-            # Ensure the client is connected
-            if not opcua_client:
-                raise ConnectionError("OPC UA client is not connected")
+    # Retrieve monitored items from settings
+    monitored_items = settings.OPCUA_CONFIG.get('monitored_items', [])
+    if not monitored_items:
+        logger.warning("No monitored items found in the configuration.")
+        return item_details
 
+    # Use the temporary client if provided; otherwise, fall back to the global client
+    client = temp_client if temp_client else opcua_client
+    if not client:
+        raise ConnectionError("No OPC UA client is available. Please provide a temporary client or start the global client.")
+
+    for item in monitored_items:
+        node_id = item['nodeId']
+        if not node_id:
+            logger.error(f"Missing 'node_id' in monitored item: {item}")
+            continue
+
+        try:
             # Retrieve the node
-            node = opcua_client.get_node(node_id)
+            node = client.get_node(node_id)
 
             # Retrieve various attributes for each node
             node_id_str = str(node)  # Full NodeId string
