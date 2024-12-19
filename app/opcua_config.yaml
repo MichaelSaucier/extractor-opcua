@@ -1,5 +1,5 @@
 ## OPC UA CONFIGURATION
-opcua_endpoint_url: opc.tcp://192.168.10.110000:53530/OPCUA/SimulationServer
+opcua_endpoint_url: opc.tcp://192.168.10.110:53530/OPCUA/SimulationServer
 # security_mode: SignAndEncrypt
 # security_policy: Basic256Sha256
 # user_identity:

@@ -3,7 +3,7 @@ from asyncua import Client, ua
 from app.core.config import settings
 from transpara import tlogging
 
-from app.opcua_client import get_available_items, get_item_details
+from app.opcua_client import create_opcua_client, get_available_items, get_item_details
 
 logger = tlogging.get_logger(__name__)
 
@@ -19,9 +19,14 @@ async def available_items():
 @router.get("/validate-items")
 async def validate_items():
     try:
-
+        # Access the configuration from settings
+        config = settings.OPCUA_CONFIG
+        # Create and connect the OPC UA client
+        opcua_client = await create_opcua_client(config)
         # Fetch detailed information about the items
-        details = await get_item_details()
+        details = await get_item_details(opcua_client)
+
+        opcua_client.disconnect()
 
         return {"status": "success", "items": details}
     except Exception as e:
