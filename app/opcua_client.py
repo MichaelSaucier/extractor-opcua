@@ -412,7 +412,7 @@ async def get_item_details(temp_client: Client = None):
         raise ConnectionError("No OPC UA client is available. Please provide a temporary client or start the global client.")
 
     for item in monitored_items:
-        node_id = item['nodeId']
+        node_id = item['node_id']
         if not node_id:
             logger.error(f"Missing 'node_id' in monitored item: {item}")
             continue
