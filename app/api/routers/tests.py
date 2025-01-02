@@ -1,9 +1,11 @@
+from typing import List
 from fastapi import APIRouter, HTTPException
 from asyncua import Client, ua
 from app.core.config import settings
 from transpara import tlogging
 
 from app.opcua_client import create_opcua_client, get_available_items, get_item_details
+from app.models import MonitoredItem, ValidateItemsRequest
 
 logger = tlogging.get_logger(__name__)
 
@@ -15,16 +17,26 @@ async def available_items():
     items = await get_available_items()
     return {"items": items}
 
+
 # FastAPI endpoint to validate items and retrieve detailed information
-@router.get("/validate-items")
-async def validate_items():
+@router.post("/validate-items")
+async def validate_items(request: ValidateItemsRequest):
     try:
+        # Use monitored_items from the request if provided, otherwise use settings
+        monitored_items = request.monitored_items or settings.OPCUA_CONFIG.get('monitored_items', [])
+
+        if not monitored_items:
+            raise HTTPException(status_code=400, detail="No monitored items provided or configured.")
+
+        # Log or process monitored_items as needed
+        logger.info(f"Monitored items received: {monitored_items}")
+
         # Access the configuration from settings
         config = settings.OPCUA_CONFIG
         # Create and connect the OPC UA client
         opcua_client = await create_opcua_client(config)
-        # Fetch detailed information about the items
-        details = await get_item_details(opcua_client)
+        # Use get_item_details and pass the monitored items dynamically
+        details = await get_item_details(opcua_client, monitored_items)
 
         opcua_client.disconnect()
 

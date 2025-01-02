@@ -14,8 +14,13 @@ from transpara.internal.output_tstore import OutputTStore
 # Typing imports
 from typing import List, Dict
 
-
+from app.models import MonitoredItem
+import logging
+# Configure logging levels
+logging.getLogger('asyncua').setLevel(logging.WARNING)
 logger = tlogging.get_logger(__name__)
+
+
 
 # Global OPC UA client to be reused across requests
 opcua_client = None
@@ -387,7 +392,7 @@ async def get_available_items() -> List[Dict[str, str]]:
 
 
 # Function to get detailed item information from the provided Node IDs with error handling
-async def get_item_details(temp_client: Client = None):
+async def get_item_details(temp_client: Client = None, monitored_items: List[MonitoredItem] = None):
     """
     Retrieve detailed information for monitored items.
 
