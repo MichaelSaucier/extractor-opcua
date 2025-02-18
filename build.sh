@@ -4,3 +4,5 @@
 #
 
 docker build -t transpara/extractor-opcua:kube-test .
+
+docker push transpara/extractor-opcua:kube-test

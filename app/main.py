@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 import logging
 from app.core.config import settings
 from app.core.operation_mode import OperationMode
-from app.opcua_client import start_opcua_client
+from app.opcua_client import OpcUaManager
 from transpara import tlogging
 from transpara.internal.output_tstore import OutputTStore
 
@@ -22,15 +22,17 @@ async def manage_resources():
     # Initialize OutputTStore
     output_tstore = OutputTStore(settings)
 
-    # Start OPC UA client and OutputTStore loop as background tasks
-    opcua_task = asyncio.create_task(start_opcua_client(output_tstore))
-    tstore_task = asyncio.create_task(output_tstore.send_data_loop())
+    # Create an instance of OpcUaManager using configuration from settings
+    opcua_manager = OpcUaManager(settings.OPCUA_CONFIG)
 
+    # Start OPC UA client and OutputTStore loop as background tasks
+    opcua_task = asyncio.create_task(opcua_manager.start_client(output_tstore))
+    tstore_task = asyncio.create_task(output_tstore.send_data_loop())
+    
     try:
         yield  # Application logic runs here
     finally:
-        logger.info("Shutting down application resources...")
-        
+        logger.info("Shutting down application resources...")    
         # Cancel and clean up tasks
         opcua_task.cancel()
         tstore_task.cancel()

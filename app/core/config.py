@@ -8,7 +8,15 @@ import yaml
 # config.py
 class Settings(BaseExtractorSettings):
     LOG_LEVEL: Optional[str] = "TDEBUG"
- 
+    
+    TSTORE_API_URL: str = "http://192.168.10.100/tstore/"
+    TSTORE_FLUSH_SIZE: int = 50
+    OUTPUT_BATCH_SIZE: int = 5
+    TSTORE_FLUSH_INTERVAL_SECONDS: int = 10
+    SOURCE_TZ: str = "UTC"
+    LOG_ENQUEUING: bool = False
+    EXTRACTOR_PREFIX: str = "OPCUA"
+
     OPERATION_MODE: str = "CONFIG_MODE"
     BASE_PATH: str = "/api/v1"
     OPCUA_CONFIG_PATH: str = "app/opcua_config.yaml"

@@ -1,6 +1,6 @@
 from transpara.tlogging import get_logger, set_log_level
 from app.core.config import settings
-from app.logo import tlogo
+from app.core.logo import tlogo
 # from imgcat import imgcat
 
 set_log_level(settings.LOG_LEVEL)
