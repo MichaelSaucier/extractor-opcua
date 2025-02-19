@@ -6,6 +6,8 @@ from pprint import pformat
 # Third-party library imports
 from asyncua import Client, ua
 from asyncua.tools import endpoint_to_strings
+from asyncua.common.node import Node
+from asyncua.common.ua_utils import get_base_data_type
 
 # Local application imports
 from app.core.config import settings
@@ -85,6 +87,7 @@ class OpcUaManager:
     def __init__(self, config: dict):
         self.client: Client = None
         self.config = config
+        self.enum_cache = {}  # Cache for Enum Mappings
 
     @staticmethod
     def get_security_mode(mode: str):
@@ -119,6 +122,36 @@ class OpcUaManager:
                 await asyncio.sleep(delay)
         raise RuntimeError("Max retries exceeded. Failed to connect to OPC UA server.")
     
+    @staticmethod
+    async def is_enumeration_node(node):
+        # First, try using the DataTypeDefinition attribute (spec >= 1.04)
+        try:
+            data_type_def = await node.read_data_type_definition()
+            # Check for EnumDefinition-specific fields.
+            # Note: Depending on the server implementation, these attributes may differ.
+            if hasattr(data_type_def, 'EnumValues') and data_type_def.EnumValues:
+                return True
+            if hasattr(data_type_def, 'EnumStrings') and data_type_def.EnumStrings:
+                return True
+        except Exception as e:
+            # If read_data_type_definition() isn't supported or fails,
+            # fall back to checking node properties.
+            pass
+
+        # Fallback: Ensure the node is a DataType node.
+        # node_class = await node.read_node_class()
+        # if node_class != ua.NodeClass.DataType:
+        #     return False
+
+        # Retrieve and inspect properties to check for enumeration indicators.
+        properties = await node.get_properties()
+        for prop in properties:
+            browse_name = await prop.read_browse_name()
+            print(f"The property's browse name is: {browse_name}")
+            if browse_name.Name in ("EnumStrings", "EnumValues"):
+                return True
+        return False
+
     @staticmethod
     async def get_server_endpoints(uri) -> List[ua.EndpointDescription]:
         """
@@ -207,8 +240,8 @@ class OpcUaManager:
             """)
 
             # Connect to client with retries
-            await self.connect_with_retries(client)
-            logger.info(f"Successfully connected to OPC UA server at {opcua_endpoint_url}")
+            #await self.connect_with_retries(client)
+            #logger.info(f"Successfully connected to OPC UA server at {opcua_endpoint_url}")
 
             return client   
         except ConnectionError as ce:
@@ -240,6 +273,7 @@ class OpcUaManager:
         """
         Monitors OPC UA node values and logs their changes.
         """
+        subscription = None  # Initialize subscription to avoid referencing before assignment
         try:
             async with self.client:
                 logger.info(f"Connected to OPC UA server at {self.config.get('opcua_endpoint_url')}")
@@ -249,6 +283,7 @@ class OpcUaManager:
                 for node_id in node_ids:
                     node = self.client.get_node(node_id)
                     try:
+                        print(await self.is_enumeration_node(node))
                         display_name = await node.read_display_name()
                         logger.info(f"Node {node_id} is valid. Display name: {display_name.Text}")
                         nodes.append(node)
@@ -267,8 +302,13 @@ class OpcUaManager:
                     await subscription.subscribe_data_change(node)
                     await asyncio.sleep(0.1)
                 # Keep the subscription alive
+                # Main loop to keep the subscription alive.
                 while True:
-                    await asyncio.sleep(1)
+                    try:
+                        await asyncio.sleep(1)
+                    except ConnectionError as ce:
+                        logger.terror(f"Connection lost during monitoring: {ce}")
+                        break
         except Exception as e:
             logger.terror(f"An error occurred while monitoring values: {e}")
         finally:
@@ -333,12 +373,15 @@ class OpcUaManager:
             logger.terror(f"Failed to connect to OPC UA server: {e}")
             raise RuntimeError("Failed to connect to OPC UA server") from e
         finally:
-            if self.client and self.client.uaclient._uasocket is not None:  # Ensure the client was successfully created
+            if self.client:
                 try:
                     await self.client.disconnect()
                     logger.info("Client disconnected.")
                 except Exception as e:
                     logger.terror(f"Error during client disconnection: {e}")
+    
+    def get_node(self, nodeid):
+        return self.client.get_node(nodeid)
     
     async def browse_node(self, node) -> Dict:
         """
