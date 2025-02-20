@@ -165,6 +165,26 @@ class OpcUaEnumerationsManager:
             # Step 3: If mapping not yet found, check properties of the DataType node
             if mapping is None:
                 try:
+                    children = await data_type_node.get_children()
+                    for child in children:
+                        try:
+                            browse_name = await child.read_browse_name()
+                            if browse_name.Name in ("EnumStrings", "EnumValues"):
+                                child_val = await child.read_value()
+                                if browse_name.Name == "EnumStrings" and isinstance(child_val, list):
+                                    mapping = {i: lt.Text for i, lt in enumerate(child_val)}
+                                    break
+                                elif browse_name.Name == "EnumValues" and isinstance(child_val, list):
+                                    mapping = {ev.Value: ev.DisplayName.Text for ev in child_val}
+                                    break
+                        except Exception as inner_e:
+                            logger.tdebug(f"Failed to read browse name for a child node: {inner_e}")
+                except Exception as e:
+                    logger.tdebug(f"Generic child lookup for enumeration properties failed: {e}")
+
+            # Step 4: If mapping not yet found, check properties of the DataType node
+            if mapping is None:
+                try:
                     props = await data_type_node.get_properties()
                     for prop in props:
                         browse_name = await prop.read_browse_name()
@@ -179,7 +199,7 @@ class OpcUaEnumerationsManager:
                 except Exception as e:
                     logger.tdebug(f"Error reading properties from DataType node: {e}")
 
-        # Step 4: If still not found, check Variable node properties (non-standard fallback)
+        # Step 5: If still not found, check Variable node properties (non-standard fallback)
         if mapping is None:
             try:
                 props = await node.get_properties()
@@ -198,10 +218,10 @@ class OpcUaEnumerationsManager:
         
         # If no mapping was found, this node likely isn't an enumeration
         if mapping is None:
-            logging.warning("No enumeration mapping found.")
+            logger.warning("No enumeration mapping found. This node is probably not an enumeration.")
             return None
 
-        # Step 5: Build TEnum
+        # Step 6: Build TEnum
         try:
             display_name_obj = await node.read_display_name()
             enum_name = display_name_obj.Text if display_name_obj else "UnknownEnum"
