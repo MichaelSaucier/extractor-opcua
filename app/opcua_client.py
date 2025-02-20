@@ -5,9 +5,11 @@ from pprint import pformat
 
 # Third-party library imports
 from asyncua import Client, ua
+from asyncua.ua.relative_path import RelativePathFormatter
 from asyncua.tools import endpoint_to_strings
 from asyncua.common.node import Node
 from asyncua.common.ua_utils import get_base_data_type
+from pydantic import ValidationError
 
 # Local application imports
 from app.core.config import settings
@@ -15,14 +17,224 @@ from transpara import tlogging
 from transpara.internal.output_tstore import OutputTStore
 
 # Typing imports
-from typing import List, Dict
+from typing import List, Dict, Optional
 
-from app.models import MonitoredItem
+from app.models import MonitoredItem, TEnum
 import logging
 # Configure logging levels
 logging.getLogger('asyncua').setLevel(logging.WARNING)
 logger = tlogging.get_logger(__name__)
 
+# =======================================================================
+# ============== ENUM LOGIC (New Class) =================================
+# =======================================================================
+class OpcUaEnumerationsManager:
+    """
+      A manager that:
+      1. Detects enumerations from OPC UA nodes,
+      2. Builds and caches TEnum objects,
+      3. (Optionally) syncs them with Tstore or other systems.
+    Pythonic manager that detects and caches OPC UA enumerations,
+    then creates them in Tstore if they are new.
+    """
+
+    def __init__(self):
+        # We'll store enumerations keyed by their 'name' or 'id', your choice.
+        self._enum_list: Dict[str, TEnum] = {}
+        # Possibly track the last update time, etc.
+        self._last_update = None
+
+    def get_cached_enum(self, enum_name: str) -> TEnum:
+        """
+        Returns the TEnum if we've cached it by name, else None.
+        """
+        return self._enum_list.get(enum_name)
+    
+    def get_cached_enum_by_id(self, enum_id: int) -> TEnum:
+        """
+        Returns the TEnum if we've cached it by id, else None.
+        """
+        return self._enum_list.get(enum_id)
+
+    def add_to_cache(self, t_enum: TEnum):
+        """
+        Adds a TEnum to our cache, if it's not already there.
+        """
+        if not t_enum.name:
+            logger.warning("TEnum has no name; cannot cache.")
+            return
+        
+        if t_enum.name not in self._enum_list:
+            self._enum_list[t_enum.name] = t_enum
+            logger.info(f"Cached new enumeration: {t_enum.name}")
+        else:
+            logger.info(f"Enumeration {t_enum.name} already cached.")
+    
+    # async def read_enum_values_test(self, node: Node) -> Optional[TEnum]:
+    #     """
+    #     Builds a TEnum from a single OPC UA enumeration node. 
+    #     Return None if something fails or if it's not an enum.
+    #     """
+    #     enum_values_map: dict[str, int | str] = {}
+
+    #     # Step 1: Retrieve the DataType of the node
+    #     enumeration_data_type_node_id = await node.read_data_type()
+    #     print(f"The enumeration data type node id is: {enumeration_data_type_node_id}")
+    #     enumeration_data_type_node = Node(node.session, enumeration_data_type_node_id)
+
+    #     #enum_string_relative_path = "0:EnumStrings"
+    #     enum_string_relative_path = RelativePathFormatter.parse("/EnumStrings").build()
+    #     print(f"The enum string relative path is: {enum_string_relative_path}")
+    #     enum_string_browse_path = ua.BrowsePath(StartingNode=enumeration_data_type_node_id, RelativePath_=enum_string_relative_path)
+    #     print(f"The enum string browse path is: {enum_string_browse_path}")
+    #     browse_result = await enumeration_data_type_node.session.translate_browsepaths_to_nodeids([enum_string_browse_path])
+    #     print(f"The browse result is: {browse_result}")
+    #     print(f"The browse result status code is: {browse_result[0].StatusCode.value} and ua.status_codes.StatusCodes.Good is {ua.status_codes.StatusCodes.Good}")
+    #     print(f"The browse result status code is: {browse_result[0].StatusCode.value == ua.status_codes.StatusCodes.Good}")
+
+    #     return enum_values_map
+    
+    # async def read_enum_values_test_two(self, node: Node) -> Optional[TEnum]:
+    #     """
+    #     Builds a TEnum from a single OPC UA enumeration node. 
+    #     Return None if something fails or if it's not an enum.
+    #     """
+    #     enum_values_map: dict[str, int | str] = {}
+
+    #     # Step 1: Retrieve the DataType of the node
+    #     enumeration_data_type_node_id = await node.read_data_type()
+    #     print(f"The enumeration data type node id is: {enumeration_data_type_node_id}")
+    #     enumeration_data_type_node = Node(node.session, enumeration_data_type_node_id)
+
+    #     #enum_string_relative_path = "0:EnumStrings"
+    #     enum_string_relative_path = ua.RelativePath.from_string("/EnumStrings")
+    #     print(f"The enum string relative path is: {enum_string_relative_path}")
+    #     bpath  = ua.BrowsePath()
+    #     bpath.StartingNode = enumeration_data_type_node_id
+    #     bpath.RelativePath = enum_string_relative_path
+    #     results = await node.session.translate_browsepaths_to_nodeids([bpath])
+    #     result = results[0]
+    #     #result.StatusCode.check()
+    #     print(f"The result is: {result}")
+
+    #     return enum_values_map
+            
+    async def read_enum_values(self, node: Node) -> Optional[TEnum]:
+        """
+        Builds a TEnum from a single OPC UA enumeration node.
+        Returns None if something fails or if the node is not an enum.
+        
+        This function covers several scenarios:
+        1. Read the DataTypeDefinition attribute (OPC UA 1.04+ standard).
+        2. If available, extract mapping from an EnumDefinition (using EnumValues or EnumStrings).
+        3. Fallback: Check DataType node properties for "EnumStrings" or "EnumValues".
+        4. Fallback: Check Variable node properties for "EnumStrings" or "EnumValues".
+        
+        Args:
+            node: An OPC UA Variable node.
+            
+        Returns:
+            TEnum object with enum id, name, and states mapping; or None if not found.
+        """
+        mapping = None
+
+        # Step 1: Retrieve the DataType node from the Variable node
+        try:
+            data_type_node_id = await node.read_data_type()  # Get NodeId of the DataType
+            data_type_node = Node(node.session, data_type_node_id)
+        except Exception as e:
+            logger.warning(f"Failed to retrieve DataType node: {e}")
+            data_type_node = None
+
+        # Step 2: Attempt to retrieve enum mapping from DataTypeDefinition (OPC UA 1.04+)
+        if data_type_node:
+            try:
+                data_type_def = await data_type_node.read_data_type_definition()
+                logger.tdebug(f"DataTypeDefinition: {data_type_def}")
+                # Check if the definition is of type EnumDefinition
+                if isinstance(data_type_def, ua.EnumDefinition):
+                    # Prefer EnumValues if available
+                    if hasattr(data_type_def, 'EnumValues') and data_type_def.EnumValues:
+                        mapping = {ev.Value: ev.DisplayName.Text for ev in data_type_def.EnumValues}
+                    # Otherwise, try EnumStrings (mapping indices to text)
+                    elif hasattr(data_type_def, 'EnumStrings') and data_type_def.EnumStrings:
+                        mapping = {i: lt.Text for i, lt in enumerate(data_type_def.EnumStrings)}
+            except Exception as e:
+                logger.tdebug(f"DataTypeDefinition not available or extraction failed: {e}")
+
+            # Step 3: If mapping not yet found, check properties of the DataType node
+            if mapping is None:
+                try:
+                    props = await data_type_node.get_properties()
+                    for prop in props:
+                        browse_name = await prop.read_browse_name()
+                        if browse_name.Name in ("EnumStrings", "EnumValues"):
+                            prop_val = await prop.read_value()
+                            if browse_name.Name == "EnumStrings" and isinstance(prop_val, list):
+                                mapping = {i: lt.Text for i, lt in enumerate(prop_val)}
+                                break
+                            elif browse_name.Name == "EnumValues" and isinstance(prop_val, list):
+                                mapping = {ev.Value: ev.DisplayName.Text for ev in prop_val}
+                                break
+                except Exception as e:
+                    logger.tdebug(f"Error reading properties from DataType node: {e}")
+
+        # Step 4: If still not found, check Variable node properties (non-standard fallback)
+        if mapping is None:
+            try:
+                props = await node.get_properties()
+                for prop in props:
+                    browse_name = await prop.read_browse_name()
+                    if browse_name.Name in ("EnumStrings", "EnumValues"):
+                        prop_val = await prop.read_value()
+                        if browse_name.Name == "EnumStrings" and isinstance(prop_val, list):
+                            mapping = {i: lt.Text for i, lt in enumerate(prop_val)}
+                            break
+                        elif browse_name.Name == "EnumValues" and isinstance(prop_val, list):
+                            mapping = {ev.Value: ev.DisplayName.Text for ev in prop_val}
+                            break
+            except Exception as e:
+                logger.tdebug(f"Error reading properties from Variable node: {e}")
+        
+        # If no mapping was found, this node likely isn't an enumeration
+        if mapping is None:
+            logging.warning("No enumeration mapping found.")
+            return None
+
+        # Step 5: Build TEnum
+        try:
+            display_name_obj = await node.read_display_name()
+            enum_name = display_name_obj.Text if display_name_obj else "UnknownEnum"
+        except Exception as e:
+            logger.tdebug(f"Error reading display name: {e}")
+            enum_name = "UnknownEnum"
+
+        # Create an enum identifier by combining the NamespaceIndex and Identifier.
+        try:
+            namespace = data_type_node_id.NamespaceIndex
+            identifier = data_type_node_id.Identifier  # assuming this is an int
+            enum_id = (namespace << 32) | identifier
+        except Exception as e:
+            logger.tdebug(f"Error constructing enum id: {e}")
+            enum_id = None
+
+        t_enum = TEnum(
+            id=enum_id,
+            name=enum_name,
+            states=mapping
+        )
+        return t_enum
+
+    async def process_node_as_enum(self, node):
+        """
+        If the node is an enum, build a TEnum and add it to the cache.
+        """
+        t_enum = await self.read_enum_values(node)
+        logger.tdebug(f"The TEnum is: {t_enum}")
+        if t_enum:
+            self.add_to_cache(t_enum)
+        else:
+            logger.warning(f"The node {node} not contains an enumeration; therefore this node is probably not an enumeration.")  
 
 class SubscriptionHandler:
     """
@@ -88,6 +300,8 @@ class OpcUaManager:
         self.client: Client = None
         self.config = config
         self.enum_cache = {}  # Cache for Enum Mappings
+        # Create an instance of your enumerations manager
+        self.enum_manager = OpcUaEnumerationsManager()
 
     @staticmethod
     def get_security_mode(mode: str):
@@ -123,33 +337,95 @@ class OpcUaManager:
         raise RuntimeError("Max retries exceeded. Failed to connect to OPC UA server.")
     
     @staticmethod
-    async def is_enumeration_node(node):
-        # First, try using the DataTypeDefinition attribute (spec >= 1.04)
+    async def is_enumeration_node(node: Node) -> bool:
+        """
+        Determine if an OPC UA node represents an Enumeration.
+        Steps:
+        1. Retrieve the DataType node from the Variable node.
+        2. Check the DataTypeDefinition attribute (OPC UA 1.04+ standard).
+        3. Use a direct child lookup as a shortcut (if supported).
+        4. Inspect DataType node properties (EnumStrings/EnumValues, older standard).
+        5. Inspect Variable node properties (non-standard fallback).
+        6. Return False if no enumeration indicators are found.
+        
+        This method checks the DataType node (standard approach) and falls back to the Variable node
+        (non-standard implementations where EnumStrings/EnumValues are attached directly).
+        
+        Args:
+            node: An OPC UA Variable node.
+            
+        Returns:
+            bool: True if the node is an Enumeration, False otherwise.
+        """
+
+        # Step 1: Retrieve the DataType node from the Variable node
         try:
-            data_type_def = await node.read_data_type_definition()
-            # Check for EnumDefinition-specific fields.
-            # Note: Depending on the server implementation, these attributes may differ.
-            if hasattr(data_type_def, 'EnumValues') and data_type_def.EnumValues:
-                return True
-            if hasattr(data_type_def, 'EnumStrings') and data_type_def.EnumStrings:
-                return True
+            data_type_node_id = await node.read_data_type()  # Get NodeId of the DataType
+            data_type_node = Node(node.session, data_type_node_id)
         except Exception as e:
-            # If read_data_type_definition() isn't supported or fails,
-            # fall back to checking node properties.
-            pass
+            logging.warning(f"Failed to retrieve DataType node: {e}")
+            data_type_node = None
 
-        # Fallback: Ensure the node is a DataType node.
-        # node_class = await node.read_node_class()
-        # if node_class != ua.NodeClass.DataType:
-        #     return False
+        # Step 2: Check DataTypeDefinition attribute (OPC UA 1.04+)
+        # If present, it may define EnumValues or EnumStrings directly
+        if data_type_node:
+            try:
+                data_type_def = await data_type_node.read_data_type_definition()
+                logger.tdebug(f"DataTypeDefinition: {data_type_def}")
+                # Use type checking if a dedicated EnumDefinition is available
+                # https://reference.opcfoundation.org/v105/Core/docs/Part5/12.2.12/#12.2.12.4
+                if isinstance(data_type_def, ua.EnumDefinition):
+                    return True
+                # Check attributes as fallback if type check doesn't catch it
+                if hasattr(data_type_def, 'EnumValues') and data_type_def.EnumValues:
+                    return True
+                if hasattr(data_type_def, 'EnumStrings') and data_type_def.EnumStrings:
+                    return True
+            except ua.UaStatusCodeError as e:
+                logger.tdebug(f"DataTypeDefinition not supported or empty: {e}")
 
-        # Retrieve and inspect properties to check for enumeration indicators.
-        properties = await node.get_properties()
-        for prop in properties:
-            browse_name = await prop.read_browse_name()
-            print(f"The property's browse name is: {browse_name}")
-            if browse_name.Name in ("EnumStrings", "EnumValues"):
-                return True
+            # Step 3:Generic lookup for enumeration indicators
+            try:
+                # Retrieve all child nodes of the DataType node
+                children = await data_type_node.get_children()
+                for child in children:
+                    try:
+                        # Read the BrowseName of each child node
+                        browse_name = await child.read_browse_name()
+                        # Check if the child's name indicates an enumeration property
+                        if browse_name.Name in ("EnumStrings", "EnumValues"):
+                            return True
+                    except Exception as inner_e:
+                        logger.tdebug(f"Failed to read browse name for a child node: {inner_e}")
+            except Exception as e:
+                logger.tdebug(f"Generic child lookup for enumeration properties failed: {e}")    
+
+            # Step 4: Check DataType node properties (older standard)
+            # Look for EnumStrings or EnumValues as properties of the DataType
+            try:
+                properties = await data_type_node.get_properties()
+                for prop in properties:
+                    browse_name = await prop.read_browse_name()
+                    logger.tdebug(f"DataType property: {browse_name}")
+                    if browse_name.Name in ("EnumStrings", "EnumValues"):
+                        return True
+            except Exception as e:
+                logger.warning(f"Error reading DataType properties: {e}")
+
+        # Step 5: Check Variable node properties (non-standard fallback)
+        # Some servers attach EnumStrings/EnumValues directly to the Variable node,
+        # deviating from the spec due to legacy or custom implementations
+        try:
+            properties = await node.get_properties()
+            for prop in properties:
+                browse_name = await prop.read_browse_name()
+                logger.tdebug(f"Variable property: {browse_name}")
+                if browse_name.Name in ("EnumStrings", "EnumValues"):
+                    return True
+        except Exception as e:
+            logger.warning(f"Error reading Variable properties: {e}")
+
+        # Step 6: No enumeration indicators found
         return False
 
     @staticmethod
@@ -242,7 +518,7 @@ class OpcUaManager:
             # Connect to client with retries
             #await self.connect_with_retries(client)
             #logger.info(f"Successfully connected to OPC UA server at {opcua_endpoint_url}")
-
+        
             return client   
         except ConnectionError as ce:
             logger.terror(f"Connection error: {ce}")
@@ -283,7 +559,6 @@ class OpcUaManager:
                 for node_id in node_ids:
                     node = self.client.get_node(node_id)
                     try:
-                        print(await self.is_enumeration_node(node))
                         display_name = await node.read_display_name()
                         logger.info(f"Node {node_id} is valid. Display name: {display_name.Text}")
                         nodes.append(node)
@@ -298,6 +573,15 @@ class OpcUaManager:
                 subscription = await self.client.create_subscription(500, SubscriptionHandler(output_tstore, server_name))
 
                 for node in nodes:
+                    # Check if the node is an enumeration node
+                    try:
+                        # If we suspect it's an enum node
+                        is_enum = await self.is_enumeration_node(node)
+                        if is_enum:
+                            logger.tdebug(f"Node {node_id} is an enumeration node.")
+                            await self.enum_manager.process_node_as_enum(node)
+                    except Exception as e:
+                        logger.terror(f"Node {node_id} is invalid or error: {e}")
                     logger.info(f"Monitoring node: {node}")
                     await subscription.subscribe_data_change(node)
                     await asyncio.sleep(0.1)
@@ -355,6 +639,7 @@ class OpcUaManager:
 
             # Create and connect the OPC UA client
             self.client = await self.create_client()
+            
 
             # Fetch and log the server name
             server_name = await self.get_server_application_name()

@@ -8,3 +8,9 @@ class MonitoredItem(BaseModel):
 
 class ValidateItemsRequest(BaseModel):
     monitored_items: List[MonitoredItem]
+
+class TEnum(BaseModel):
+    id: Optional[int] = None
+    name: Optional[str] = None
+    states: Optional[Dict[int, str]] = None
+    alias: Optional[str] = None
