@@ -30,9 +30,9 @@ read_retry_timeout: 0.1      # Timeout between read retries (seconds)
 read_retry_count: 3          # Number of read retries
 
 ## Optional fields to include in metrics
-optional_fields:
-  - DataType  # Include OPC UA data type
-  - Quality   # Include OPC UA status code
+# optional_fields:
+#   - DataType  # Include OPC UA data type
+#   - Quality   # Include OPC UA status code
 
 ## Timestamp source: gather, server, source
 timestamp_source: source
