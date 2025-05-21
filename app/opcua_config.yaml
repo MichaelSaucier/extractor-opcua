@@ -1,25 +1,55 @@
 ## OPC UA CONFIGURATION
 opcua_endpoint_url: opc.tcp://192.168.10.110:53530/OPCUA/SimulationServer
+
+## Security mode: None, Sign, SignAndEncrypt
 # security_mode: SignAndEncrypt
+
+## Security policy: None, Basic128Rsa15_Sign, Basic256Sha256_SignAndEncrypt, etc.
 # security_policy: Basic256Sha256
-# user_identity:
-#   type: UserName
-#   user_name: user1
-#   password: password1
+
+## User identity configuration
 user_identity:
-  type: Anonymous
+  type: Anonymous  # Options: Anonymous, UserName, Certificate
+  # user_name: user1
+  # password: password1
+  # certificateDataPemString: "base64-encoded-cert"
+  # privateKey: "base64-encoded-key"
+
+## Monitoring parameters
 monitoring_parameters:
-  sampling_interval: 200
-  queue_size: 25
+  sampling_interval: 200 # Interval in ms for sampling node values
+  queue_size: 25         # Queue size for monitored items
+
+## Subscription parameters
 subscription_parameters:
-  publishing_interval: 100
+  publishing_interval: 100  # Interval in ms for publishing updates
+
+## Reconnection and retry settings
+reconnect_error_threshold: 2  # Number of consecutive errors before forcing reconnect
+read_retry_timeout: 0.1      # Timeout between read retries (seconds)
+read_retry_count: 3          # Number of read retries
+
+## Optional fields to include in metrics
+optional_fields:
+  - DataType  # Include OPC UA data type
+  - Quality   # Include OPC UA status code
+
+## Timestamp source: gather, server, source
+timestamp_source: source
+
+## workarounds
+workarounds:
+  use_unregistered_reads: true
+  additional_valid_status_codes: ["0xC0"]
+
 # Node ID configuration
 # name          - field name to use in the output (optional)
 # node_id       - Node ID, contains namespace, identifier type, and identifier. Example node_id = "ns=3;i=1003"
 # default_tags  - extra tags to be added to the output metric (optional)
+## Monitored items (individual nodes)
 monitored_items:
-  - name: ""
-    node_id: "ns=3;i=1003"
+  - name: "" # Optional metric name
+    node_id: "ns=3;i=1003" # Full Node ID
     default_tags:
       source: "opcua_server"
       location: "caracas"

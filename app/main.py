@@ -67,12 +67,12 @@ if __name__ == "__main__":
             raise ValueError(f"Invalid operation mode: {settings.OPERATION_MODE}") from e
 
         # Execute based on operation mode
-        if operation_mode is OperationMode.ACTIVE:
-            logger.info("Running in ACTIVE mode.")
+        if operation_mode in (OperationMode.ACTIVE, OperationMode.LOG_ONLY):
+            logger.info(f"Running in {operation_mode.name} mode.")
             asyncio.run(main())
         elif operation_mode is OperationMode.CONFIG:
-            logger.info("Running in CONFIG mode.")
-            logger.tdebug("Container is in config mode.")
+            logger.info(f"Running in {operation_mode.name} mode.")
+            logger.tdebug("Extractor is in config mode.")
     except KeyboardInterrupt:
         logger.warning("Application interrupted by user.")
     except Exception as e:

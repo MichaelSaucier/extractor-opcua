@@ -19,6 +19,7 @@ from transpara.internal.output_tstore import OutputTStore
 # Typing imports
 from typing import List, Dict, Optional
 
+from app.core.operation_mode import OperationMode
 from app.models import MonitoredItem, TEnum
 import logging
 # Configure logging levels
@@ -69,55 +70,6 @@ class OpcUaEnumerationsManager:
             logger.info(f"Cached new enumeration: {t_enum.name}")
         else:
             logger.info(f"Enumeration {t_enum.name} already cached.")
-    
-    # async def read_enum_values_test(self, node: Node) -> Optional[TEnum]:
-    #     """
-    #     Builds a TEnum from a single OPC UA enumeration node. 
-    #     Return None if something fails or if it's not an enum.
-    #     """
-    #     enum_values_map: dict[str, int | str] = {}
-
-    #     # Step 1: Retrieve the DataType of the node
-    #     enumeration_data_type_node_id = await node.read_data_type()
-    #     print(f"The enumeration data type node id is: {enumeration_data_type_node_id}")
-    #     enumeration_data_type_node = Node(node.session, enumeration_data_type_node_id)
-
-    #     #enum_string_relative_path = "0:EnumStrings"
-    #     enum_string_relative_path = RelativePathFormatter.parse("/EnumStrings").build()
-    #     print(f"The enum string relative path is: {enum_string_relative_path}")
-    #     enum_string_browse_path = ua.BrowsePath(StartingNode=enumeration_data_type_node_id, RelativePath_=enum_string_relative_path)
-    #     print(f"The enum string browse path is: {enum_string_browse_path}")
-    #     browse_result = await enumeration_data_type_node.session.translate_browsepaths_to_nodeids([enum_string_browse_path])
-    #     print(f"The browse result is: {browse_result}")
-    #     print(f"The browse result status code is: {browse_result[0].StatusCode.value} and ua.status_codes.StatusCodes.Good is {ua.status_codes.StatusCodes.Good}")
-    #     print(f"The browse result status code is: {browse_result[0].StatusCode.value == ua.status_codes.StatusCodes.Good}")
-
-    #     return enum_values_map
-    
-    # async def read_enum_values_test_two(self, node: Node) -> Optional[TEnum]:
-    #     """
-    #     Builds a TEnum from a single OPC UA enumeration node. 
-    #     Return None if something fails or if it's not an enum.
-    #     """
-    #     enum_values_map: dict[str, int | str] = {}
-
-    #     # Step 1: Retrieve the DataType of the node
-    #     enumeration_data_type_node_id = await node.read_data_type()
-    #     print(f"The enumeration data type node id is: {enumeration_data_type_node_id}")
-    #     enumeration_data_type_node = Node(node.session, enumeration_data_type_node_id)
-
-    #     #enum_string_relative_path = "0:EnumStrings"
-    #     enum_string_relative_path = ua.RelativePath.from_string("/EnumStrings")
-    #     print(f"The enum string relative path is: {enum_string_relative_path}")
-    #     bpath  = ua.BrowsePath()
-    #     bpath.StartingNode = enumeration_data_type_node_id
-    #     bpath.RelativePath = enum_string_relative_path
-    #     results = await node.session.translate_browsepaths_to_nodeids([bpath])
-    #     result = results[0]
-    #     #result.StatusCode.check()
-    #     print(f"The result is: {result}")
-
-    #     return enum_values_map
             
     async def read_enum_values(self, node: Node) -> Optional[TEnum]:
         """
@@ -262,9 +214,10 @@ class SubscriptionHandler:
     https://github.com/FreeOpcUa/opcua-asyncio/blob/master/asyncua/client/client.py#L732
     """
     # We need to pass output_tstore to the SubscriptionHandler class so that it can be used inside the datachange_notification() function
-    def __init__(self, output_tstore: OutputTStore, server_name: str):
+    def __init__(self, output_tstore: OutputTStore, server_name: str, operation_mode: str):
         self.output_tstore = output_tstore
         self.server_name = server_name
+        self.operation_mode = operation_mode
     
     async def datachange_notification(self, node, val, data):
         """
@@ -302,14 +255,18 @@ class SubscriptionHandler:
         source_timestamp = data.monitored_item.Value.SourceTimestamp
         #server_timestamp = data.ServerTimestamp  
 
-        # Enqueue the data into OutputTStore
-        await self.output_tstore.enqueue_data(
-            metric=display_name,  # You can customize the metric name here
-            value=val,  # The value from the data change
-            timestamp=source_timestamp,
-            labels=tags_str,
-            pytz=None  # Assuming no timezone handling is required
-        )
+        # If LOG_ONLY is True, just print or log the result
+        if self.operation_mode == OperationMode.LOG_ONLY.value:
+            logger.info(f"[LOG_ONLY] {display_name}: value={val}, timestamp={source_timestamp}, tags={tags_str}")
+        else:
+            # Enqueue the data into OutputTStore    
+            await self.output_tstore.enqueue_data(
+                metric=display_name,
+                value=val,
+                timestamp=source_timestamp,
+                labels=tags_str,
+                pytz=None
+            )
 
 class OpcUaManager:
     """
@@ -320,8 +277,27 @@ class OpcUaManager:
         self.client: Client = None
         self.config = config
         self.enum_cache = {}  # Cache for Enum Mappings
-        # Create an instance of your enumerations manager
+        self.state = "Disconnected" # tracking the connection state
         self.enum_manager = OpcUaEnumerationsManager()
+    
+    async def ensure_connected(self):
+        if self.state != "Connected" or not self.client:
+            await self.disconnect()  # Ensure clean state
+            self.client = await self.create_client()
+            await self.client.connect()
+            self.state = "Connected"
+            logger.info("Client connected.")
+        return self.client
+    
+    async def disconnect(self):
+        if self.client and self.state != "Disconnected":
+            try:
+                await self.client.disconnect()
+                self.state = "Disconnected"
+                logger.info("Client disconnected.")
+            except Exception as e:
+                logger.error(f"Error during disconnection: {e}")
+        self.client = None
 
     @staticmethod
     def get_security_mode(mode: str):
@@ -570,55 +546,125 @@ class OpcUaManager:
         Monitors OPC UA node values and logs their changes.
         """
         subscription = None  # Initialize subscription to avoid referencing before assignment
-        try:
-            async with self.client:
-                logger.info(f"Connected to OPC UA server at {self.config.get('opcua_endpoint_url')}")
+        retries = self.config.get('read_retry_count', 3)
+        retry_timeout = self.config.get('read_retry_timeout', 0.1)  # seconds
+        workarounds = self.config.get('workarounds', {})
+        use_unregistered_reads = workarounds.get('use_unregistered_reads', False)
+        additional_valid_status_codes = workarounds.get('additional_valid_status_codes', [])
+        
+        for attempt in range(retries):
+            try:
+                await self.ensure_connected() # Ensure the client is connected
+                # Log monitoring start with structured data
+                logger.info(
+                    "Starting node monitoring",
+                    extra={
+                        "node_count": len(node_ids),
+                        "endpoint": self.config.get('opcua_endpoint_url'),
+                        "attempt": attempt + 1,
+                        "use_unregistered_reads": use_unregistered_reads
+                    }
+                )
+                async with self.client:
+                    # Check each node before subscribing
+                    nodes = []
+                    for node_id in node_ids:
+                        node = self.client.get_node(node_id)
+                        try:
+                            display_name = await node.read_display_name()
+                            logger.info(f"Node {node_id} is valid. Display name: {display_name.Text}")
+                            nodes.append(node)
+                        except ua.UaStatusCodeError as e:
+                            logger.error(f"Node {node_id} is invalid. UA Status Code Error: {e}")
+                            continue
+                        except Exception as e:
+                            logger.error(f"Node {node_id} is invalid or not found. Error: {e}")
+                            continue                    
+                    if not nodes:
+                        logger.error("No valid nodes to monitor.", extra={"node_ids": node_ids})
+                        return
+                    # Proceed to subscribe to valid nodes only
+                    subscription = await self.client.create_subscription(500, SubscriptionHandler(output_tstore, server_name, settings.OPERATION_MODE))
 
-                # Check each node before subscribing
-                nodes = []
-                for node_id in node_ids:
-                    node = self.client.get_node(node_id)
+                    for node in nodes:
+                        # Check if the node is an enumeration node
+                        try:
+                            # If we suspect it's an enum node
+                            is_enum = await self.is_enumeration_node(node)
+                            if is_enum:
+                                logger.tdebug(f"Node {node_id} is an enumeration node.")
+                                await self.enum_manager.process_node_as_enum(node)
+
+                            #Subscribe to data changes
+                            if use_unregistered_reads: 
+                                logger.info(f"Subscribing to node {node.nodeid} using unregistered reads")
+                                await subscription.subscribe_data_change(node)
+                            else:
+                                # Register node for optimized reads (if supported by server)
+                                registered_node = await self.client.register_nodes([node])
+                                await subscription.subscribe_data_change(registered_node[0])
+                                logger.info(f"Monitoring registered node: {node.nodeid}")
+
+                            await asyncio.sleep(0.1)  # Prevent overwhelming the server
+                        except ua.UaStatusCodeError as e:
+                            logger.error(f"Failed to subscribe to node {node.nodeid}: {e}")
+                            continue
+                        except Exception as e:
+                            logger.error(f"Error subscribing to node {node.nodeid}: {e}")
+                            continue
+                    # Keep subscription alive
+                    while True:
+                        try:
+                            await asyncio.sleep(1)
+                        except ConnectionError as ce:
+                            logger.terror(f"Connection lost during monitoring: {ce}")
+                            self.consecutive_errors += 1
+                            self.force_reconnect = True
+                            break
+            except ua.UaStatusCodeError as e:
+                self.consecutive_errors += 1
+                if e.code in (
+                    ua.StatusCodes.BadSessionIDInvalid,
+                    ua.StatusCodes.BadSessionNotActivated,
+                    ua.StatusCodes.BadSecureChannelIDInvalid
+                ):
+                    self.force_reconnect = True
+                if self.consecutive_errors >= self.reconnect_error_threshold:
+                    self.force_reconnect = True
+                logger.error(
+                    f"OPC UA error on attempt {attempt + 1}/{retries}: {e}",
+                    extra={"consecutive_errors": self.consecutive_errors}
+                )
+                if attempt < retries - 1:
+                    await asyncio.sleep(retry_timeout)
+                continue
+            except Exception as e:
+                self.consecutive_errors += 1
+                logger.error(
+                    f"Monitoring error on attempt {attempt + 1}/{retries}: {e}",
+                    extra={"consecutive_errors": self.consecutive_errors}
+                )
+                if attempt < retries - 1:
+                    await asyncio.sleep(retry_timeout)
+                continue
+            else:
+                # Reset error counter on success
+                self.consecutive_errors = 0
+                self.force_reconnect = False
+                return  # Success
+            finally:
+                if subscription:
                     try:
-                        display_name = await node.read_display_name()
-                        logger.info(f"Node {node_id} is valid. Display name: {display_name.Text}")
-                        nodes.append(node)
+                        logger.info("Canceling subscription")
+                        await subscription.delete()
                     except Exception as e:
-                        logger.terror(f"Node {node_id} is invalid or not found. Error: {e}")
-
-                # Proceed to subscribe to valid nodes only
-                if not nodes:
-                    logger.terror("No valid nodes to monitor.")
-                    return
-                
-                subscription = await self.client.create_subscription(500, SubscriptionHandler(output_tstore, server_name))
-
-                for node in nodes:
-                    # Check if the node is an enumeration node
-                    try:
-                        # If we suspect it's an enum node
-                        is_enum = await self.is_enumeration_node(node)
-                        if is_enum:
-                            logger.tdebug(f"Node {node_id} is an enumeration node.")
-                            await self.enum_manager.process_node_as_enum(node)
-                    except Exception as e:
-                        logger.terror(f"Node {node_id} is invalid or error: {e}")
-                    logger.info(f"Monitoring node: {node}")
-                    await subscription.subscribe_data_change(node)
-                    await asyncio.sleep(0.1)
-                # Keep the subscription alive
-                # Main loop to keep the subscription alive.
-                while True:
-                    try:
-                        await asyncio.sleep(1)
-                    except ConnectionError as ce:
-                        logger.terror(f"Connection lost during monitoring: {ce}")
-                        break
-        except Exception as e:
-            logger.terror(f"An error occurred while monitoring values: {e}")
-        finally:
-            if subscription:
-                logger.info("Canceling subscription")
-                await subscription.delete()
+                        logger.error(f"Error canceling subscription: {e}")
+        # All retries failed
+        logger.error(
+            f"Failed to monitor nodes after {retries} attempts",
+            extra={"node_ids": node_ids, "consecutive_errors": self.consecutive_errors}
+        )
+        raise RuntimeError(f"Failed to monitor nodes after {retries} attempts")
     
     async def start_client(self, output_tstore: OutputTStore):
         """
@@ -629,12 +675,11 @@ class OpcUaManager:
         """
         try:
             # Access the configuration from settings
-            config = settings.OPCUA_CONFIG
-            if not config:
+            if not self.config:
                 raise RuntimeError("OPC UA configuration is not loaded or is invalid.")
             
             # Retrieve monitored items and validate
-            monitored_items = config.get('monitored_items', [])
+            monitored_items = self.config.get('monitored_items', [])
             if not monitored_items:
                 logger.terror("No monitored items found. Skipping monitoring.")
                 return
@@ -648,8 +693,8 @@ class OpcUaManager:
             """)
 
             # Monitoring parameters
-            monitoring_params = config.get('monitoring_parameters', {})
-            subscription_params = config.get('subscription_parameters', {})
+            monitoring_params = self.config.get('monitoring_parameters', {})
+            subscription_params = self.config.get('subscription_parameters', {})
             sampling_interval = monitoring_params.get('sampling_interval', 200)
             queue_size = monitoring_params.get('queue_size', 25)
             publishing_interval = subscription_params.get('publishing_interval', 100)

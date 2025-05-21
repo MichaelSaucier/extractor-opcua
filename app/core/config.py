@@ -1,9 +1,13 @@
 import os
 from pydantic_settings import BaseSettings
 from transpara.internal.settings import BaseExtractorSettings
+from transpara.tlogging import get_logger
 from typing import Optional, Dict, Any
 from asyncua import ua
 import yaml
+import json
+
+logger = get_logger(__name__)
 
 # config.py
 class Settings(BaseExtractorSettings):
@@ -17,7 +21,7 @@ class Settings(BaseExtractorSettings):
     LOG_ENQUEUING: bool = False
     EXTRACTOR_PREFIX: str = "OPCUA"
 
-    OPERATION_MODE: str = "CONFIG_MODE"
+    OPERATION_MODE: str = "LOG_ONLY"
     BASE_PATH: str = "/api/v1"
     OPCUA_CONFIG_PATH: str = "app/opcua_config.yaml"
     
@@ -31,6 +35,7 @@ class Settings(BaseExtractorSettings):
         try:
             with open(self.OPCUA_CONFIG_PATH, "r") as file:
                 self.OPCUA_CONFIG = yaml.safe_load(file)
+                logger.tdebug("OPC UA configuration loaded:\n" + json.dumps(settings.OPCUA_CONFIG, indent=2))
         except Exception as e:
             raise RuntimeError(f"Failed to load OPC UA configuration: {e}")
 
