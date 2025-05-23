@@ -339,7 +339,7 @@ class OpcUaManager:
                 return self.client
             except Exception as e:
                 self.connection_errors_count += 1
-                logger.error("Connection attempt %s/%s failed: %s", attempt, retries, e)
+                logger.terror("Connection attempt %s/%s failed: %s", attempt, retries, e)
                 if attempt < retries:
                     delay = min(first_delay * attempt, 30)  # simple back-off, capped
                     await asyncio.sleep(delay)
@@ -354,7 +354,7 @@ class OpcUaManager:
                 self.state = "Disconnected"
                 logger.info("Client disconnected.")
             except Exception as e:
-                logger.error(f"Error during disconnection: {e}")
+                logger.terror(f"Error during disconnection: {e}")
         self.client = None
 
     @staticmethod
@@ -527,13 +527,13 @@ class OpcUaManager:
                     )
                     logger.info("Using Certificate for authentication")
                 else:   
-                    logger.error("Certificate or private key not provided.")
+                    logger.terror("Certificate or private key not provided.")
                     raise RuntimeError("Missing certificate or private key for Certificate-based authentication")
             elif user_token_type == "Anonymous":
                 # Anonymous case, no further action required
                 logger.info("Using Anonymous authentication")
             else:
-                logger.error(f"Unsupported user identity type: {user_token_type}")
+                logger.terror(f"Unsupported user identity type: {user_token_type}")
                 raise ValueError(f"Unsupported user identity type: {user_token_type}")
 
              # Apply security mode and policy
@@ -568,7 +568,7 @@ class OpcUaManager:
             if edps and edps[0].Server.ApplicationName:
                 return edps[0].Server.ApplicationName.Text
         except Exception as exc:
-            logger.error("Error getting server application name: %s", exc)
+            logger.terror("Error getting server application name: %s", exc)
         return "Unknown Server"
 
     async def monitor_values(self, node_ids: list, output_tstore: OutputTStore, server_name: str):
@@ -581,6 +581,17 @@ class OpcUaManager:
         workarounds = self.config.get('workarounds', {})
         use_unregistered_reads = workarounds.get('use_unregistered_reads', False)
         additional_valid_status_codes = workarounds.get('additional_valid_status_codes', [])
+
+        # Monitoring parameters
+        monitoring_params = self.config.get('monitoring_parameters', {})
+        sampling_interval = monitoring_params.get('sampling_interval', 500)
+        queue_size = monitoring_params.get('queue_size', 25)
+
+        # Subscription parameters
+        subscription_params = self.config.get('subscription_parameters', {})
+        publishing_interval = subscription_params.get('publishing_interval', 1000)
+        max_keepalive = subscription_params.get('max_keepalive_count', 3)
+        lifetime_count = subscription_params.get('max_lifetime_count', 240)
         
         for attempt in range(retries):
             try:
@@ -604,16 +615,28 @@ class OpcUaManager:
                         logger.info(f"Node {node_id} is valid. Display name: {display_name.Text}")
                         nodes.append(node)
                     except ua.UaStatusCodeError as e:
-                        logger.error(f"Node {node_id} is invalid. UA Status Code Error: {e}")
+                        logger.terror(f"Node {node_id} is invalid. UA Status Code Error: {e}")
                         continue
                     except Exception as e:
-                        logger.error(f"Node {node_id} is invalid or not found. Error: {e}")
+                        logger.terror(f"Node {node_id} is invalid or not found. Error: {e}")
                         continue                    
                 if not nodes:
-                    logger.error(f"No valid nodes to monitor. Node IDs: {node_ids}")
+                    logger.terror(f"No valid nodes to monitor. Node IDs: {node_ids}")
                     return
                 # Proceed to subscribe to valid nodes only
-                subscription = await self.client.create_subscription(self.config.get('subscription_parameters', {}).get('publishing_interval', 500), SubscriptionHandler(output_tstore, server_name, settings.OPERATION_MODE, self.config))
+                # Create subscription parameters
+                sub_params = ua.CreateSubscriptionParameters()
+                sub_params.RequestedPublishingInterval = publishing_interval
+                sub_params.RequestedMaxKeepAliveCount = max_keepalive
+                sub_params.RequestedLifetimeCount = lifetime_count
+                sub_params.MaxNotificationsPerPublish = 0
+                sub_params.PublishingEnabled = True
+                sub_params.Priority = 0
+
+                subscription = await client.create_subscription(
+                    sub_params,
+                    SubscriptionHandler(output_tstore, server_name, settings.OPERATION_MODE, self.config)
+                )
 
                 for node in nodes:
                     # Check if the node is an enumeration node
@@ -636,10 +659,10 @@ class OpcUaManager:
 
                         await asyncio.sleep(0.1)  # Prevent overwhelming the server
                     except ua.UaStatusCodeError as e:
-                        logger.error(f"Failed to subscribe to node {node.nodeid}: {e}")
+                        logger.terror(f"Failed to subscribe to node {node.nodeid}: {e}")
                         continue
                     except Exception as e:
-                        logger.error(f"Error subscribing to node {node.nodeid}: {e}")
+                        logger.terror(f"Error subscribing to node {node.nodeid}: {e}")
                         continue
                 # Keep subscription alive
                 while True:
@@ -660,13 +683,13 @@ class OpcUaManager:
                     self.force_reconnect = True
                 if self.consecutive_errors >= self.reconnect_error_threshold:
                     self.force_reconnect = True
-                logger.error(f"OPC UA error on attempt {attempt + 1}/{retries}: {e}. Consecutive errors: {self.consecutive_errors}")
+                logger.terror(f"OPC UA error on attempt {attempt + 1}/{retries}: {e}. Consecutive errors: {self.consecutive_errors}")
                 if attempt < retries - 1:
                     await asyncio.sleep(retry_timeout)
                 continue
             except Exception as e:
                 self.consecutive_errors += 1
-                logger.error(f"Monitoring error on attempt {attempt + 1}/{retries}: {e}. Consecutive errors: {self.consecutive_errors}")
+                logger.terror(f"Monitoring error on attempt {attempt + 1}/{retries}: {e}. Consecutive errors: {self.consecutive_errors}")
                 if attempt < retries - 1:
                     await asyncio.sleep(retry_timeout)
                 continue
@@ -681,9 +704,9 @@ class OpcUaManager:
                         logger.info("Canceling subscription")
                         await subscription.delete()
                     except Exception as e:
-                        logger.error(f"Error canceling subscription: {e}")
+                        logger.terror(f"Error canceling subscription: {e}")
         # All retries failed
-        logger.error(f"Failed to monitor nodes after {retries} attempts. Node IDs: {node_ids}, Consecutive errors: {self.consecutive_errors}")
+        logger.terror(f"Failed to monitor nodes after {retries} attempts. Node IDs: {node_ids}, Consecutive errors: {self.consecutive_errors}")
         raise RuntimeError(f"Failed to monitor nodes after {retries} attempts")
     
     async def start_client(self, output_tstore: OutputTStore):
@@ -761,7 +784,7 @@ class OpcUaManager:
                     child_info = await self.browse_node(child)
                     node_info['children'].append(child_info)
         except Exception as e:
-            logger.error(f"Error browsing node {node}: {e}")
+            logger.terror(f"Error browsing node {node}: {e}")
         return node_info
 
     async def get_available_items(self) -> List[Dict[str, str]]:
@@ -790,13 +813,13 @@ class OpcUaManager:
                         "node_id": str(node_id)
                     })
                 except Exception as e:
-                    logger.error(f"Failed to read child node: {child} - {e}")
+                    logger.terror(f"Failed to read child node: {child} - {e}")
                     continue  # Continue with the next node if one fails
                     
         except ConnectionError as ce:
-            logger.error(f"Connection error: {ce}")
+            logger.terror(f"Connection error: {ce}")
         except Exception as e:
-            logger.error(f"An error occurred while browsing available items: {e}")
+            logger.terror(f"An error occurred while browsing available items: {e}")
         
         return available_items
 
@@ -828,7 +851,7 @@ class OpcUaManager:
         for item in monitored_items:
             node_id = item['node_id']
             if not node_id:
-                logger.error(f"Missing 'node_id' in monitored item: {item}")
+                logger.terror(f"Missing 'node_id' in monitored item: {item}")
                 continue
 
             try:
@@ -856,13 +879,13 @@ class OpcUaManager:
                 })
 
             except ua.UaStatusCodeError as ua_err:
-                logger.error(f"Error fetching details for NodeId: {node_id}. UA Status Code Error: {ua_err}")
+                logger.terror(f"Error fetching details for NodeId: {node_id}. UA Status Code Error: {ua_err}")
                 item_details.append({
                     "NodeId": node_id,
                     "Error": f"UA Status Code Error: {ua_err}"
                 })
             except Exception as e:
-                logger.error(f"Error fetching details for NodeId: {node_id}. Error: {e}")
+                logger.terror(f"Error fetching details for NodeId: {node_id}. Error: {e}")
                 item_details.append({
                     "NodeId": node_id,
                     "Error": f"Error: {e}"

@@ -22,7 +22,7 @@ monitoring_parameters:
 
 ## Subscription parameters
 subscription_parameters:
-  publishing_interval: 100  # Interval in ms for publishing updates
+  publishing_interval: 250  # Interval in ms for publishing updates
 
 ## Reconnection and retry settings
 reconnect_error_threshold: 2  # Number of consecutive errors before forcing reconnect
