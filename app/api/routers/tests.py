@@ -6,7 +6,7 @@ from transpara import tlogging
 
 # Import the new OOP-based manager and models
 from app.opcua_client import OpcUaManager
-from app.models import MonitoredItem, ValidateItemsRequest
+from app.models import ValidateItemsRequest
 
 logger = tlogging.get_logger(__name__)
 router = APIRouter()
@@ -25,8 +25,14 @@ async def available_items():
 
 
 # FastAPI endpoint to validate items and retrieve detailed information
-@router.post("/validate-items")
+@router.post("/validate-items", summary="Validate Monitored Items")
 async def validate_items(request: ValidateItemsRequest):
+    """
+    Validate a list of OPC UA monitored items and return detailed information.
+    
+    - If `monitored_items` is not provided, the system will fall back to the default config.
+    - Returns a list with node details or an error message if the validation fails.
+    """
     try:
         # Use monitored_items from the request if provided, otherwise use settings
         monitored_items = request.monitored_items or settings.OPCUA_CONFIG.get('monitored_items', [])

@@ -1,5 +1,5 @@
 ## OPC UA CONFIGURATION
-opcua_endpoint_url: opc.tcp://192.168.10.110:53530/OPCUA/SimulationServer
+opcua_endpoint_url: opc.tcp://opcuademo.sterfive.com:26543
 
 ## Security mode: None, Sign, SignAndEncrypt
 # security_mode: SignAndEncrypt
@@ -26,7 +26,7 @@ subscription_parameters:
 
 ## Reconnection and retry settings
 reconnect_error_threshold: 2  # Number of consecutive errors before forcing reconnect
-read_retry_timeout: 0.1      # Timeout between read retries (seconds)
+read_retry_timeout: 1      # Timeout between read retries (seconds)
 read_retry_count: 3          # Number of read retries
 
 ## Optional fields to include in metrics
@@ -48,20 +48,39 @@ workarounds:
 # default_tags  - extra tags to be added to the output metric (optional)
 ## Monitored items (individual nodes)
 monitored_items:
-  - name: "" # Optional metric name
-    node_id: "ns=3;i=1003" # Full Node ID
-    default_tags:
-      source: "opcua_server"
-      location: "caracas"
-  - name: ""
-    node_id: "ns=3;i=1001"
-  - name: ""
-    node_id: "ns=3;i=1002"
-  - name: ""
-    node_id: "ns=3;i=1004"
-  - name: ""
-    node_id: "ns=3;i=1005"
-  - name: ""
-    node_id: "ns=3;i=1006"
-  - name: ""
-    node_id: "ns=3;i=1007"
+  - name: "Pressure"
+    node_id: "ns=1;i=1450"
+  - name: "Temperature"
+    node_id: "ns=1;s=Temperature"
+  - name: "TemperatureBahlbla"
+    node_id: "ns=1;s=TemperatureAnalogItem"
+  - name: "FanSpeed"
+    node_id: "ns=1;s=FanSpeed"
+  - name: "PumpSpeed"
+    node_id: "ns=1;s=PumpSpeed"
+  - name: "Pressure2"
+    node_id: ns=1;i=1450
+  - name: Scalar_Simulation_Boolean
+    node_id: ns=8;s=Scalar_Simulation_Boolean
+  - name: Scalar_Simulation_SByte
+    node_id: ns=8;s=Scalar_Simulation_SByte
+  - name: Scalar_Simulation_Int16
+    node_id: ns=8;s=Scalar_Simulation_Int16
+  - name: Scalar_Simulation_Int32
+    node_id: ns=8;s=Scalar_Simulation_Int32
+  - name: Scalar_Simulation_Byte
+    node_id: ns=8;s=Scalar_Simulation_Byte
+  - name: Scalar_Simulation_UInt16
+    node_id: ns=8;s=Scalar_Simulation_UInt16
+  - name: Scalar_Simulation_UInt32
+    node_id: ns=8;s=Scalar_Simulation_UInt32
+  - name: Scalar_Simulation_DateTime
+    node_id: ns=8;s=Scalar_Simulation_DateTime
+  - name: Scalar_Simulation_String
+    node_id: ns=8;s=Scalar_Simulation_String
+  - name: Scalar_Simulation_Double
+    node_id: ns=8;s=Scalar_Simulation_Double
+  - name: Scalar_Simulation_Float
+    node_id: ns=8;s=Scalar_Simulation_Float
+  - name: Static_Array_Double
+    node_id: ns=8;s=Static_Array_Double

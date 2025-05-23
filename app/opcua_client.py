@@ -305,21 +305,47 @@ class OpcUaManager:
         self.connection_success_count = 0
         self.connection_errors_count = 0
         self.data_points_count = 0
+
+    async def ensure_session(self):
+        """
+        Make sure the current secure channel & session are valid.
+        Re-connect silently if necessary (does **not** increment
+        consecutive_errors).
+        """
+        if self.force_reconnect or self.state != "Connected":
+            await self.ensure_connected()
+            self.force_reconnect = False
     
     async def ensure_connected(self):
-        if self.state != "Connected" or not self.client or self.force_reconnect:
-            await self.disconnect() # Ensure clean state
+        """
+        Make sure `self.client` is connected.
+        Retries with simple exponential back-off when the first attempt fails.
+        """
+        if self.state == "Connected" and not self.force_reconnect:
+            return self.client
+
+        await self.disconnect()                 # clean start
+        retries      = self.config.get("connection_retries", 3)
+        first_delay  = self.config.get("connection_retry_delay", 2)   # seconds
+
+        for attempt in range(1, retries + 1):
             self.client = await self.create_client()
             try:
-                await self.client.connect()
+                await self.client.connect()     # ← single place that opens the socket
                 self.state = "Connected"
-                self.connection_success_count += 1  # Increment local counter
-                logger.info("Client connected.")
+                self.force_reconnect = False
+                self.connection_success_count += 1
+                logger.info("Client connected on attempt %s/%s", attempt, retries)
+                return self.client
             except Exception as e:
-                self.connection_errors_count += 1  # Increment local counter
-                logger.error(f"Connection failed: {e}")
-                raise
-        return self.client
+                self.connection_errors_count += 1
+                logger.error("Connection attempt %s/%s failed: %s", attempt, retries, e)
+                if attempt < retries:
+                    delay = min(first_delay * attempt, 30)  # simple back-off, capped
+                    await asyncio.sleep(delay)
+        # All retries exhausted
+        self.state = "Disconnected"
+        raise RuntimeError(f"Unable to connect to OPC UA server after {retries} retries")
     
     async def disconnect(self):
         if self.client and self.state != "Disconnected":
@@ -351,18 +377,6 @@ class OpcUaManager:
             "Basic256Sha256_Sign": ua.SecurityPolicyType.Basic256Sha256_Sign, 
             "Basic256Sha256_SignAndEncrypt": ua.SecurityPolicyType.Basic256Sha256_SignAndEncrypt,  
         }.get(policy, ua.SecurityPolicyType.NoSecurity)
-    
-    @staticmethod
-    async def connect_with_retries(client: Client, retries=3, delay=5):
-        """Attempt to connect with retry logic on failure"""
-        for attempt in range(retries):
-            try:
-                await client.connect()
-                return True  # Return on success
-            except ConnectionError as e:
-                logger.error(f"Connection failed: {e}. Retrying {attempt + 1}/{retries} in {delay} seconds.")
-                await asyncio.sleep(delay)
-        raise RuntimeError("Max retries exceeded. Failed to connect to OPC UA server.")
     
     @staticmethod
     async def is_enumeration_node(node: Node) -> bool:
@@ -480,6 +494,9 @@ class OpcUaManager:
         Returns:
             Client: A configured and connected OPC UA client instance.
         """
+
+        logger.info(f"CREATING OPC UA CLIENT")
+
         opcua_endpoint_url = self.config.get('opcua_endpoint_url', 'opc.tcp://localhost:4840')
         user_identity = self.config.get('user_identity', {'type': 'Anonymous'})
         security_mode = self.config.get('security_mode', 'None')
@@ -530,23 +547,7 @@ class OpcUaManager:
                 )
             else: 
                 logger.info("No security mode is applied.")
-            
-            logger.info(f"""
-                ================= OPC UA Configuration =================
-                OPCUA Endpoint URL:     {opcua_endpoint_url}
-                Security Mode:          {security_mode}
-                Security Policy:        {security_policy}
-                User Identity Type:     {user_identity.get('type')}
-                Username:               {user_identity.get('user_name', 'None (Anonymous)')}
-                Client Certificate:     {user_identity.get('certificateDataPemString', 'None')}
-                Private Key Path:       {user_identity.get('privateKey', 'None')}
-                =========================================================
-            """)
-
-            # Connect to client with retries
-            #await self.connect_with_retries(client)
-            #logger.info(f"Successfully connected to OPC UA server at {opcua_endpoint_url}")
-        
+                   
             return client   
         except ConnectionError as ce:
             logger.terror(f"Connection error: {ce}")
@@ -557,21 +558,18 @@ class OpcUaManager:
 
     async def get_server_application_name(self) -> str:
         """
-        Retrieves the Application Name of the OPC UA server from its Endpoint Description.
+        Read the server’s ApplicationName without touching the live session.
         """
+        uri = self.config.get("opcua_endpoint_url")
         try:
-            # Get the list of available endpoints
-            endpoints = await self.client.connect_and_get_server_endpoints()
-            
-            # Extract the ApplicationName from the first endpoint description
-            if endpoints and endpoints[0].Server.ApplicationName:
-                return endpoints[0].Server.ApplicationName.Text
-            else:
-                logger.warning("No endpoints found or ApplicationName not available.")
-                return "Unknown Server"
-        except Exception as e:
-            logger.error(f"Error getting server application name: {e}")
-            return "Unknown Server"
+            tmp = Client(uri, timeout=2)
+            edps = await tmp.connect_and_get_server_endpoints()
+            await tmp.disconnect()
+            if edps and edps[0].Server.ApplicationName:
+                return edps[0].Server.ApplicationName.Text
+        except Exception as exc:
+            logger.error("Error getting server application name: %s", exc)
+        return "Unknown Server"
 
     async def monitor_values(self, node_ids: list, output_tstore: OutputTStore, server_name: str):
         """
@@ -579,14 +577,15 @@ class OpcUaManager:
         """
         subscription = None  # Initialize subscription to avoid referencing before assignment
         retries = self.config.get('read_retry_count', 3)
-        retry_timeout = self.config.get('read_retry_timeout', 0.1)  # seconds
+        retry_timeout = self.config.get('read_retry_timeout', 2)  # seconds
         workarounds = self.config.get('workarounds', {})
         use_unregistered_reads = workarounds.get('use_unregistered_reads', False)
         additional_valid_status_codes = workarounds.get('additional_valid_status_codes', [])
         
         for attempt in range(retries):
             try:
-                await self.ensure_connected() # Ensure the client is connected
+                await self.ensure_session() # Ensure the client is connected
+                client = self.client
                 # Log monitoring start with structured data
                 logger.info(
                     f"Starting node monitoring: "
@@ -595,62 +594,62 @@ class OpcUaManager:
                     f"attempt={attempt + 1}, "
                     f"use_unregistered_reads={use_unregistered_reads}"
                 )
-                async with self.client:
-                    # Check each node before subscribing
-                    nodes = []
-                    for node_id in node_ids:
-                        node = self.client.get_node(node_id)
-                        try:
-                            display_name = await node.read_display_name()
-                            logger.info(f"Node {node_id} is valid. Display name: {display_name.Text}")
-                            nodes.append(node)
-                        except ua.UaStatusCodeError as e:
-                            logger.error(f"Node {node_id} is invalid. UA Status Code Error: {e}")
-                            continue
-                        except Exception as e:
-                            logger.error(f"Node {node_id} is invalid or not found. Error: {e}")
-                            continue                    
-                    if not nodes:
-                        logger.error(f"No valid nodes to monitor. Node IDs: {node_ids}")
-                        return
-                    # Proceed to subscribe to valid nodes only
-                    subscription = await self.client.create_subscription(500, SubscriptionHandler(output_tstore, server_name, settings.OPERATION_MODE, self.config))
 
-                    for node in nodes:
-                        # Check if the node is an enumeration node
-                        try:
-                            # If we suspect it's an enum node
-                            is_enum = await self.is_enumeration_node(node)
-                            if is_enum:
-                                logger.tdebug(f"Node {node_id} is an enumeration node.")
-                                await self.enum_manager.process_node_as_enum(node)
+                # Check each node before subscribing
+                nodes = []
+                for node_id in node_ids:
+                    node = self.client.get_node(node_id)
+                    try:
+                        display_name = await node.read_display_name()
+                        logger.info(f"Node {node_id} is valid. Display name: {display_name.Text}")
+                        nodes.append(node)
+                    except ua.UaStatusCodeError as e:
+                        logger.error(f"Node {node_id} is invalid. UA Status Code Error: {e}")
+                        continue
+                    except Exception as e:
+                        logger.error(f"Node {node_id} is invalid or not found. Error: {e}")
+                        continue                    
+                if not nodes:
+                    logger.error(f"No valid nodes to monitor. Node IDs: {node_ids}")
+                    return
+                # Proceed to subscribe to valid nodes only
+                subscription = await self.client.create_subscription(self.config.get('subscription_parameters', {}).get('publishing_interval', 500), SubscriptionHandler(output_tstore, server_name, settings.OPERATION_MODE, self.config))
 
-                            #Subscribe to data changes
-                            if use_unregistered_reads: 
-                                logger.info(f"Subscribing to node {node.nodeid} using unregistered reads")
-                                await subscription.subscribe_data_change(node)
-                            else:
-                                # Register node for optimized reads (if supported by server)
-                                registered_node = await self.client.register_nodes([node])
-                                await subscription.subscribe_data_change(registered_node[0])
-                                logger.info(f"Monitoring registered node: {node.nodeid}")
+                for node in nodes:
+                    # Check if the node is an enumeration node
+                    try:
+                        # If we suspect it's an enum node
+                        is_enum = await self.is_enumeration_node(node)
+                        if is_enum:
+                            logger.tdebug(f"Node {node_id} is an enumeration node.")
+                            await self.enum_manager.process_node_as_enum(node)
 
-                            await asyncio.sleep(0.1)  # Prevent overwhelming the server
-                        except ua.UaStatusCodeError as e:
-                            logger.error(f"Failed to subscribe to node {node.nodeid}: {e}")
-                            continue
-                        except Exception as e:
-                            logger.error(f"Error subscribing to node {node.nodeid}: {e}")
-                            continue
-                    # Keep subscription alive
-                    while True:
-                        try:
-                            await asyncio.sleep(1)
-                        except ConnectionError as ce:
-                            logger.terror(f"Connection lost during monitoring: {ce}")
-                            self.consecutive_errors += 1
-                            self.force_reconnect = True
-                            break
+                        #Subscribe to data changes
+                        if use_unregistered_reads: 
+                            logger.info(f"Subscribing to node {node.nodeid} using unregistered reads")
+                            await subscription.subscribe_data_change(node)
+                        else:
+                            # Register node for optimized reads (if supported by server)
+                            registered_node = await self.client.register_nodes([node])
+                            await subscription.subscribe_data_change(registered_node[0])
+                            logger.info(f"Monitoring registered node: {node.nodeid}")
+
+                        await asyncio.sleep(0.1)  # Prevent overwhelming the server
+                    except ua.UaStatusCodeError as e:
+                        logger.error(f"Failed to subscribe to node {node.nodeid}: {e}")
+                        continue
+                    except Exception as e:
+                        logger.error(f"Error subscribing to node {node.nodeid}: {e}")
+                        continue
+                # Keep subscription alive
+                while True:
+                    try:
+                        await asyncio.sleep(1)
+                    except ConnectionError as ce:
+                        logger.terror(f"Connection lost during monitoring: {ce}")
+                        self.consecutive_errors += 1
+                        self.force_reconnect = True
+                        break
             except ua.UaStatusCodeError as e:
                 self.consecutive_errors += 1
                 if e.code in (
@@ -713,19 +712,8 @@ class OpcUaManager:
                 =========================================================
             """)
 
-            # Monitoring parameters
-            monitoring_params = self.config.get('monitoring_parameters', {})
-            subscription_params = self.config.get('subscription_parameters', {})
-            sampling_interval = monitoring_params.get('sampling_interval', 200)
-            queue_size = monitoring_params.get('queue_size', 25)
-            publishing_interval = subscription_params.get('publishing_interval', 100)
-
-            logger.info(f"Monitoring parameters: Sampling Interval={sampling_interval}, Queue Size={queue_size}")
-            logger.info(f"Subscription parameters: Publishing Interval={publishing_interval}")
-
             # Create and connect the OPC UA client
-            self.client = await self.create_client()
-            
+            await self.ensure_connected() # Ensure the client is connected
 
             # Fetch and log the server name
             server_name = await self.get_server_application_name()
