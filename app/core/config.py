@@ -23,7 +23,11 @@ class Settings(BaseExtractorSettings):
 
     OPERATION_MODE: str = "LOG_ONLY"
     BASE_PATH: str = "/api/v1"
-    OPCUA_CONFIG_PATH: str = "app/opcua_config.yaml"
+    OPCUA_CONFIG_PATH: str = "app/opcua_config.yaml" # to match the path in volume mount definition in deployment yaml
+
+    # Certificate paths for OPC UA client
+    CLIENT_CERT_PATH: str = "app/certs/client-cert.pem" # to match the path in volume mount definition in deployment yaml
+    CLIENT_KEY_PATH: str = "app/certs/client-key.pem" # to match the path in volume mount definition in deployment yaml
     
     # Configuration loaded from YAML
     OPCUA_CONFIG: Optional[Dict[str, Any]] = None

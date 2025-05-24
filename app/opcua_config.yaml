@@ -12,8 +12,8 @@ user_identity:
   type: Anonymous  # Options: Anonymous, UserName, Certificate
   # user_name: user1
   # password: password1
-  # certificateDataPemString: "base64-encoded-cert"
-  # privateKey: "base64-encoded-key"
+  # certificate: "base64-encoded-cert"
+  # private_key: "base64-encoded-key"
 
 ## Monitoring parameters
 monitoring_parameters:

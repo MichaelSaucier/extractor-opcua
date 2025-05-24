@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import datetime
+import os
 from pprint import pformat
 
 # Third-party library imports
@@ -515,15 +516,21 @@ class OpcUaManager:
                 client.set_user(username, password)
                 logger.info(f"Using UserName: {username}")
             elif user_token_type == "Certificate":
+                if not os.path.exists(settings.CLIENT_CERT_PATH) or not os.path.exists(settings.CLIENT_KEY_PATH):
+                    logger.error(f"Certificate or private key file not found: {settings.CLIENT_CERT_PATH}, {settings.CLIENT_KEY_PATH}")
+                    raise FileNotFoundError(
+                        f"Certificate or private key file not found: {settings.CLIENT_CERT_PATH}, {settings.CLIENT_KEY_PATH}"
+                    )
+                logger.info(f"Using Certificate authentication with certificate: {settings.CLIENT_CERT_PATH}")
                 # Certificate case
                 certificate_pem = user_identity.get('certificateDataPemString', '')
                 private_key = user_identity.get('privateKey', '')
                 if certificate_pem and private_key:
-                    # Assuming the certificate PEM is already in PEM format, otherwise you might need to convert it.
-                    certificate_der = base64.b64decode(certificate_pem)  # Convert PEM to DER (if necessary)
-                    client.set_security_string(
-                        private_key=private_key,
-                        certificate=certificate_der
+                    await client.set_security(
+                        policy=self.get_security_policy(security_policy),
+                        mode=self.get_security_mode(security_mode),
+                        certificate=settings.CLIENT_CERT_PATH,
+                        private_key=settings.CLIENT_KEY_PATH
                     )
                     logger.info("Using Certificate for authentication")
                 else:   
@@ -542,11 +549,11 @@ class OpcUaManager:
                 await client.set_security(
                     policy=self.get_security_policy(security_policy),
                     mode=self.get_security_mode(security_mode),
-                    certificate=user_identity.get('certificateDataPemString'),
-                    private_key=user_identity.get('privateKey')
+                    certificate=settings.CLIENT_CERT_PATH,
+                    private_key=settings.CLIENT_KEY_PATH
                 )
             else: 
-                logger.info("No security mode is applied.")
+                logger.warning("No security policy specified for Certificate authentication; connection may be insecure")
                    
             return client   
         except ConnectionError as ce:
