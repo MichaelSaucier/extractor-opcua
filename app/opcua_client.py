@@ -3,6 +3,7 @@ import asyncio
 import base64
 import datetime
 import os
+import traceback
 from pprint import pformat
 
 # Third-party library imports
@@ -358,16 +359,17 @@ class OpcUaManager:
         first_delay = self.config.get("connection_retry_delay", 2)
         for attempt in range(1, retries + 1):
             try:
+                logger.tdebug(f"Trying to connect to {self.config.get('opcua_endpoint_url')} ...")
                 await self.client.connect()
-                await self.client.create_session()
-                await self.client.activate_session()
+                #await self.client.create_session()
+                #await self.client.activate_session()
                 self.state = "Connected"
                 self.connection_success_count += 1
                 logger.info(f"Client connected on attempt {attempt}/{retries}")
                 return self.client
             except Exception as e:
                 self.connection_errors_count += 1
-                logger.error(f"Connection attempt {attempt}/{retries} failed: {e}")
+                logger.error(f"Connection attempt {attempt}/{retries} failed:  {e}\n{traceback.format_exc()}")
                 if attempt < retries:
                     delay = min(first_delay * (2 ** (attempt - 1)), 30)
                     await asyncio.sleep(delay)
@@ -539,7 +541,7 @@ class OpcUaManager:
 
         try:
             # Create OPC UA client
-            client = Client(url=opcua_endpoint_url, timeout=10)
+            client = Client(url=opcua_endpoint_url, timeout=30)
 
             # Handle user identity
             user_token_type = user_identity.get('type', 'Anonymous')
@@ -622,7 +624,7 @@ class OpcUaManager:
                     logger.info(f"Server Application Name: {edps[0].Server.ApplicationName.Text}")
                     return edps[0].Server.ApplicationName.Text
             except Exception as e:
-                logger.error(f"Error getting server application name on attempt {attempt}/{retries}: {e}")
+                logger.error(f"Error getting server application name on attempt {attempt}/{retries}: {e}\n{traceback.format_exc()}")
                 if attempt < retries:
                     delay = min(first_delay * (2 ** (attempt - 1)), 30)  # Exponential back-off, capped at 30s
                     logger.info(f"Retrying in {delay} seconds...")
