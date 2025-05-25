@@ -1,7 +1,7 @@
 FROM python:3.11-slim
 LABEL "com.transpara.vendor"="Transpara LLC"
 LABEL "Component"="opcua"
-LABEL "Module"="Interface"
+LABEL "Module"="extractor"
 LABEL "Base"="python:3.11-slim"
 
 ENV PYTHONDONTWRITEBYTECODE=1
