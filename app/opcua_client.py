@@ -216,11 +216,12 @@ class SubscriptionHandler:
     https://github.com/FreeOpcUa/opcua-asyncio/blob/master/asyncua/client/client.py#L732
     """
     # We need to pass output_tstore to the SubscriptionHandler class so that it can be used inside the datachange_notification() function
-    def __init__(self, output_tstore: OutputTStore, server_name: str, operation_mode: str, config: dict):
+    def __init__(self, output_tstore: OutputTStore, server_name: str, operation_mode: str, config: dict, monitored_items_map: dict):
         self.output_tstore = output_tstore
         self.server_name = server_name
         self.operation_mode = operation_mode
         self.config = config
+        self.monitored_items_map = monitored_items_map
     
     async def datachange_notification(self, node: Node, val: Any, data: Any):
         """
@@ -238,9 +239,32 @@ class SubscriptionHandler:
         namespace_index = node.nodeid.NamespaceIndex
         identifier_type = node.nodeid.NodeIdType.name
         identifier = node.nodeid.Identifier  # Identifier directly
-        node_class = str((await node.read_node_class()).name)
-        browse_name = str((await node.read_browse_name()).Name)
-        display_name = str((await node.read_display_name()).Text)
+        # Cache attributes to avoid repeated server calls
+        try:
+            node_class = str((await node.read_node_class()).name)
+        except Exception as e:
+            logger.warning(f"Failed to read node class for {node_id_str}: {e}")
+            node_class = "Unknown"
+        try:
+            browse_name = str((await node.read_browse_name()).Name)
+        except Exception as e:
+            logger.warning(f"Failed to read browse name for {node_id_str}: {e}")
+            browse_name = "Unknown"
+        try:
+            display_name = str((await node.read_display_name()).Text)
+        except Exception as e:
+            logger.warning(f"Failed to read display name for {node_id_str}: {e}")
+            display_name = "Unknown"
+
+        # Get monitored item
+        item = self.monitored_items_map.get(node_id_str)
+        if not item:
+            logger.warning(f"No monitored item found for node {node_id_str}")
+            return
+        
+        # Determine metric name
+        metric_name = item.get('name') if item.get('name') else display_name
+        default_tags = item.get('default_tags', {})
 
         # Handle timestamp source
         timestamp_source = self.config.get('timestamp_source', 'source')
@@ -263,6 +287,8 @@ class SubscriptionHandler:
             "Server": self.server_name
         }
 
+        tags.update(default_tags) # Add default tags to the tags dictionary
+
         # Handle optional fields
         # fields = {}
         # optional_fields = self.config.get('optional_fields', [])
@@ -277,11 +303,11 @@ class SubscriptionHandler:
          
         # If LOG_ONLY is True, just print or log the result
         if self.operation_mode == OperationMode.LOG_ONLY.value:
-            logger.info(f"[LOG_ONLY] {display_name}: value={val}, timestamp={timestamp}, tags={tags_str}")
+            logger.info(f"[LOG_ONLY] {metric_name}: value={val}, timestamp={timestamp}, tags={tags_str}")
         else:
             # Enqueue the data into OutputTStore    
             await self.output_tstore.enqueue_data(
-                metric=display_name,
+                metric=metric_name,
                 value=val,
                 timestamp=timestamp,
                 labels=tags_str,
@@ -324,29 +350,29 @@ class OpcUaManager:
         """
         if self.state == "Connected" and not self.force_reconnect:
             return self.client
-
-        await self.disconnect()                 # clean start
-        retries      = self.config.get("connection_retries", 3)
-        first_delay  = self.config.get("connection_retry_delay", 2)   # seconds
-
-        for attempt in range(1, retries + 1):
+        if self.client:
+            await self.disconnect()
+        if not self.client:
             self.client = await self.create_client()
+        retries = self.config.get("connection_retries", 3)
+        first_delay = self.config.get("connection_retry_delay", 2)
+        for attempt in range(1, retries + 1):
             try:
-                await self.client.connect()     # ← single place that opens the socket
+                await self.client.connect()
+                await self.client.create_session()
+                await self.client.activate_session()
                 self.state = "Connected"
-                self.force_reconnect = False
                 self.connection_success_count += 1
-                logger.info("Client connected on attempt %s/%s", attempt, retries)
+                logger.info(f"Client connected on attempt {attempt}/{retries}")
                 return self.client
             except Exception as e:
                 self.connection_errors_count += 1
-                logger.terror("Connection attempt %s/%s failed: %s", attempt, retries, e)
+                logger.error(f"Connection attempt {attempt}/{retries} failed: {e}")
                 if attempt < retries:
-                    delay = min(first_delay * attempt, 30)  # simple back-off, capped
+                    delay = min(first_delay * (2 ** (attempt - 1)), 30)
                     await asyncio.sleep(delay)
-        # All retries exhausted
         self.state = "Disconnected"
-        raise RuntimeError(f"Unable to connect to OPC UA server after {retries} retries")
+        raise RuntimeError(f"Unable to connect after {retries} retries")
     
     async def disconnect(self):
         if self.client and self.state != "Disconnected":
@@ -355,8 +381,16 @@ class OpcUaManager:
                 self.state = "Disconnected"
                 logger.info("Client disconnected.")
             except Exception as e:
-                logger.terror(f"Error during disconnection: {e}")
+                logger.error(f"Error during disconnection: {e}")
         self.client = None
+    
+    async def restore_session(self):
+        try:
+            await self.client.activate_session()
+            logger.info("Session restored")
+        except ua.UaStatusCodeError as e:
+            logger.error(f"Failed to restore session: {e}")
+            self.force_reconnect = True
 
     @staticmethod
     def get_security_mode(mode: str):
@@ -505,7 +539,7 @@ class OpcUaManager:
 
         try:
             # Create OPC UA client
-            client = Client(url=opcua_endpoint_url)
+            client = Client(url=opcua_endpoint_url, timeout=10)
 
             # Handle user identity
             user_token_type = user_identity.get('type', 'Anonymous')
@@ -534,13 +568,13 @@ class OpcUaManager:
                     )
                     logger.info("Using Certificate for authentication")
                 else:   
-                    logger.terror("Certificate or private key not provided.")
+                    logger.error("Certificate or private key not provided.")
                     raise RuntimeError("Missing certificate or private key for Certificate-based authentication")
             elif user_token_type == "Anonymous":
                 # Anonymous case, no further action required
                 logger.info("Using Anonymous authentication")
             else:
-                logger.terror(f"Unsupported user identity type: {user_token_type}")
+                logger.error(f"Unsupported user identity type: {user_token_type}")
                 raise ValueError(f"Unsupported user identity type: {user_token_type}")
 
              # Apply security mode and policy
@@ -557,28 +591,54 @@ class OpcUaManager:
                    
             return client   
         except ConnectionError as ce:
-            logger.terror(f"Connection error: {ce}")
+            logger.error(f"Connection error: {ce}")
             raise RuntimeError("Failed to connect to OPC UA server: ConnectionError") from ce
         except Exception as e:
-            logger.terror(f"Failed to create and connect OPC UA client: {e}")
+            logger.error(f"Failed to create and connect OPC UA client: {e}")
             raise RuntimeError("Failed to create OPC UA client") from e
 
     async def get_server_application_name(self) -> str:
         """
         Read the server’s ApplicationName without touching the live session.
+        Retries with exponential back-off if the attempt fails.
+        
+        Returns:
+            str: The server’s ApplicationName if available, else "Unknown Server".
         """
-        uri = self.config.get("opcua_endpoint_url")
-        try:
-            tmp = Client(uri, timeout=2)
-            edps = await tmp.connect_and_get_server_endpoints()
-            await tmp.disconnect()
-            if edps and edps[0].Server.ApplicationName:
-                return edps[0].Server.ApplicationName.Text
-        except Exception as exc:
-            logger.terror("Error getting server application name: %s", exc)
+        logger.tdebug("Getting server application name")
+        uri = self.config.get("opcua_endpoint_url", "opc.tcp://localhost:4840")
+        retries = self.config.get("connection_retries", 3)
+        first_delay = self.config.get("connection_retry_delay", 2)  # seconds
+
+        for attempt in range(1, retries + 1):
+            try:
+                logger.tdebug(f"Attempt {attempt} of {retries} for getting server application name")
+                tmp = Client(uri, timeout=2)
+                logger.tdebug(f"Connecting to temporary client")
+                edps = await tmp.connect_and_get_server_endpoints()
+                await tmp.disconnect()
+                if edps and edps[0].Server.ApplicationName:
+                    logger.info(f"Successfully retrieved server application name on attempt {attempt}/{retries}")
+                    logger.info(f"Server Application Name: {edps[0].Server.ApplicationName.Text}")
+                    return edps[0].Server.ApplicationName.Text
+            except Exception as e:
+                logger.error(f"Error getting server application name on attempt {attempt}/{retries}: {e}")
+                if attempt < retries:
+                    delay = min(first_delay * (2 ** (attempt - 1)), 30)  # Exponential back-off, capped at 30s
+                    logger.info(f"Retrying in {delay} seconds...")
+                    await asyncio.sleep(delay)
+            finally:
+                if 'tmp' in locals():
+                    try:
+                        await tmp.disconnect()
+                        logger.tdebug("Temporary client disconnected.")
+                    except Exception as e:
+                        logger.error(f"Error disconnecting temporary client: {e}")
+
+        logger.error(f"Failed to retrieve server application name after {retries} attempts.")
         return "Unknown Server"
 
-    async def monitor_values(self, node_ids: list, output_tstore: OutputTStore, server_name: str):
+    async def monitor_values(self, monitored_items: list, output_tstore: OutputTStore, server_name: str):
         """
         Monitors OPC UA node values and logs their changes.
         """
@@ -599,6 +659,10 @@ class OpcUaManager:
         publishing_interval = subscription_params.get('publishing_interval', 1000)
         max_keepalive = subscription_params.get('max_keepalive_count', 3)
         lifetime_count = subscription_params.get('max_lifetime_count', 240)
+
+        node_ids = [item['node_id'] for item in monitored_items]
+        # Create a node_id to item mapping for O(1) lookup
+        monitored_items_map = {item['node_id']: item for item in monitored_items}
         
         for attempt in range(retries):
             try:
@@ -617,18 +681,25 @@ class OpcUaManager:
                 nodes = []
                 for node_id in node_ids:
                     node = self.client.get_node(node_id)
-                    try:
-                        display_name = await node.read_display_name()
-                        logger.info(f"Node {node_id} is valid. Display name: {display_name.Text}")
-                        nodes.append(node)
-                    except ua.UaStatusCodeError as e:
-                        logger.terror(f"Node {node_id} is invalid. UA Status Code Error: {e}")
-                        continue
-                    except Exception as e:
-                        logger.terror(f"Node {node_id} is invalid or not found. Error: {e}")
+                    for _ in range(retries): 
+                        try:
+                            display_name = await node.read_display_name()
+                            logger.info(f"Node {node_id} is valid. Display name: {display_name.Text}")
+                            nodes.append(node)
+                            break
+                        except ua.UaStatusCodeError as e:
+                            logger.error(f"Node {node_id} is invalid. UA Status Code Error: {e}")
+                            await asyncio.sleep(0.5)
+                            continue
+                        except Exception as e:
+                            logger.error(f"Node {node_id} is invalid or not found. Error: {e}")
+                            await asyncio.sleep(0.5)
+                            continue
+                    else:
+                        logger.error(f"Failed to validate node {node_id} after {retries} retries")
                         continue                    
                 if not nodes:
-                    logger.terror(f"No valid nodes to monitor. Node IDs: {node_ids}")
+                    logger.error(f"No valid nodes to monitor. Node IDs: {node_ids}")
                     return
                 # Proceed to subscribe to valid nodes only
                 # Create subscription parameters
@@ -642,7 +713,13 @@ class OpcUaManager:
 
                 subscription = await client.create_subscription(
                     sub_params,
-                    SubscriptionHandler(output_tstore, server_name, settings.OPERATION_MODE, self.config)
+                    SubscriptionHandler(
+                        output_tstore, 
+                        server_name, 
+                        settings.OPERATION_MODE, 
+                        self.config,
+                        monitored_items_map
+                    )
                 )
 
                 for node in nodes:
@@ -656,27 +733,35 @@ class OpcUaManager:
 
                         #Subscribe to data changes
                         if use_unregistered_reads: 
-                            logger.info(f"Subscribing to node {node.nodeid} using unregistered reads")
-                            await subscription.subscribe_data_change(node)
+                            logger.info(f"Subscribing to node {node_id} using unregistered reads")
+                            await subscription.subscribe_data_change(
+                                node,
+                                sampling_interval=sampling_interval,
+                                queuesize=queue_size
+                                )
                         else:
+                            logger.info(f"Subscribing to node {node_id} using registered reads")
                             # Register node for optimized reads (if supported by server)
                             registered_node = await self.client.register_nodes([node])
-                            await subscription.subscribe_data_change(registered_node[0])
-                            logger.info(f"Monitoring registered node: {node.nodeid}")
+                            await subscription.subscribe_data_change(
+                                registered_node[0],
+                                sampling_interval=sampling_interval,
+                                queuesize=queue_size
+                                )
 
                         await asyncio.sleep(0.1)  # Prevent overwhelming the server
                     except ua.UaStatusCodeError as e:
-                        logger.terror(f"Failed to subscribe to node {node.nodeid}: {e}")
+                        logger.error(f"Failed to subscribe to node {node_id}: {e}")
                         continue
                     except Exception as e:
-                        logger.terror(f"Error subscribing to node {node.nodeid}: {e}")
+                        logger.error(f"Error subscribing to node {node_id}: {e}")
                         continue
                 # Keep subscription alive
                 while True:
                     try:
                         await asyncio.sleep(1)
                     except ConnectionError as ce:
-                        logger.terror(f"Connection lost during monitoring: {ce}")
+                        logger.error(f"Connection lost during monitoring: {ce}")
                         self.consecutive_errors += 1
                         self.force_reconnect = True
                         break
@@ -690,13 +775,13 @@ class OpcUaManager:
                     self.force_reconnect = True
                 if self.consecutive_errors >= self.reconnect_error_threshold:
                     self.force_reconnect = True
-                logger.terror(f"OPC UA error on attempt {attempt + 1}/{retries}: {e}. Consecutive errors: {self.consecutive_errors}")
+                logger.error(f"OPC UA error on attempt {attempt + 1}/{retries}: {e}. Consecutive errors: {self.consecutive_errors}")
                 if attempt < retries - 1:
                     await asyncio.sleep(retry_timeout)
                 continue
             except Exception as e:
                 self.consecutive_errors += 1
-                logger.terror(f"Monitoring error on attempt {attempt + 1}/{retries}: {e}. Consecutive errors: {self.consecutive_errors}")
+                logger.error(f"Monitoring error on attempt {attempt + 1}/{retries}: {e}. Consecutive errors: {self.consecutive_errors}")
                 if attempt < retries - 1:
                     await asyncio.sleep(retry_timeout)
                 continue
@@ -711,9 +796,9 @@ class OpcUaManager:
                         logger.info("Canceling subscription")
                         await subscription.delete()
                     except Exception as e:
-                        logger.terror(f"Error canceling subscription: {e}")
+                        logger.error(f"Error canceling subscription: {e}")
         # All retries failed
-        logger.terror(f"Failed to monitor nodes after {retries} attempts. Node IDs: {node_ids}, Consecutive errors: {self.consecutive_errors}")
+        logger.error(f"Failed to monitor nodes after {retries} attempts. Node IDs: {node_ids}, Consecutive errors: {self.consecutive_errors}")
         raise RuntimeError(f"Failed to monitor nodes after {retries} attempts")
     
     async def start_client(self, output_tstore: OutputTStore):
@@ -731,10 +816,10 @@ class OpcUaManager:
             # Retrieve monitored items and validate
             monitored_items = self.config.get('monitored_items', [])
             if not monitored_items:
-                logger.terror("No monitored items found. Skipping monitoring.")
+                logger.error("No monitored items found. Skipping monitoring.")
                 return
             
-            node_ids = [item['node_id'] for item in monitored_items]
+            #node_ids = [item['node_id'] for item in monitored_items]
 
             logger.info(f"""
                 ================= OPC UA  Monitored Items ===============
@@ -742,24 +827,25 @@ class OpcUaManager:
                 =========================================================
             """)
 
+            # Fetch and log the server name
+            server_name = await self.get_server_application_name()
+
             # Create and connect the OPC UA client
             await self.ensure_connected() # Ensure the client is connected
 
-            # Fetch and log the server name
-            server_name = await self.get_server_application_name()
             logger.info(f"Connected to OPC UA Server: {server_name}")
 
             # Monitor values for the items defined in monitored_items
-            await self.monitor_values(node_ids, output_tstore, server_name)
+            await self.monitor_values(monitored_items, output_tstore, server_name)
 
         except asyncio.CancelledError:
-            logger.terror("OPC UA client task was cancelled.")
+            logger.error("OPC UA client task was cancelled.")
             raise
         except ConnectionError as ce:
-            logger.terror(f"Connection error: {ce}")
+            logger.error(f"Connection error: {ce}")
             raise RuntimeError("Failed to connect to OPC UA server: ConnectionError") from ce
         except Exception as e:
-            logger.terror(f"Failed to connect to OPC UA server: {e}")
+            logger.error(f"Failed to connect to OPC UA server: {e}")
             raise RuntimeError("Failed to connect to OPC UA server") from e
         finally:
             if self.client:
@@ -767,7 +853,7 @@ class OpcUaManager:
                     await self.client.disconnect()
                     logger.info("Client disconnected.")
                 except Exception as e:
-                    logger.terror(f"Error during client disconnection: {e}")
+                    logger.error(f"Error during client disconnection: {e}")
     
     def get_node(self, nodeid):
         return self.client.get_node(nodeid)
@@ -791,7 +877,7 @@ class OpcUaManager:
                     child_info = await self.browse_node(child)
                     node_info['children'].append(child_info)
         except Exception as e:
-            logger.terror(f"Error browsing node {node}: {e}")
+            logger.error(f"Error browsing node {node}: {e}")
         return node_info
 
     async def get_available_items(self) -> List[Dict[str, str]]:
@@ -820,13 +906,13 @@ class OpcUaManager:
                         "node_id": str(node_id)
                     })
                 except Exception as e:
-                    logger.terror(f"Failed to read child node: {child} - {e}")
+                    logger.error(f"Failed to read child node: {child} - {e}")
                     continue  # Continue with the next node if one fails
                     
         except ConnectionError as ce:
-            logger.terror(f"Connection error: {ce}")
+            logger.error(f"Connection error: {ce}")
         except Exception as e:
-            logger.terror(f"An error occurred while browsing available items: {e}")
+            logger.error(f"An error occurred while browsing available items: {e}")
         
         return available_items
 
@@ -858,7 +944,7 @@ class OpcUaManager:
         for item in monitored_items:
             node_id = item['node_id']
             if not node_id:
-                logger.terror(f"Missing 'node_id' in monitored item: {item}")
+                logger.error(f"Missing 'node_id' in monitored item: {item}")
                 continue
 
             try:
@@ -886,13 +972,13 @@ class OpcUaManager:
                 })
 
             except ua.UaStatusCodeError as ua_err:
-                logger.terror(f"Error fetching details for NodeId: {node_id}. UA Status Code Error: {ua_err}")
+                logger.error(f"Error fetching details for NodeId: {node_id}. UA Status Code Error: {ua_err}")
                 item_details.append({
                     "NodeId": node_id,
                     "Error": f"UA Status Code Error: {ua_err}"
                 })
             except Exception as e:
-                logger.terror(f"Error fetching details for NodeId: {node_id}. Error: {e}")
+                logger.error(f"Error fetching details for NodeId: {node_id}. Error: {e}")
                 item_details.append({
                     "NodeId": node_id,
                     "Error": f"Error: {e}"
