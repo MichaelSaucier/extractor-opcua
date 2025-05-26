@@ -1,5 +1,5 @@
 # Standard library imports
-import asyncio
+import asyncio, socket
 import base64
 import datetime
 import os
@@ -223,6 +223,13 @@ class SubscriptionHandler:
         self.operation_mode = operation_mode
         self.config = config
         self.monitored_items_map = monitored_items_map
+        try:
+            self.dataset_name = settings.DATASET_NAME
+            if self.dataset_name is None:
+                raise RuntimeError("DATASET_NAME is not set in the configuration.")
+        except Exception as e:
+            logger.warning(f"Failed to retrieve DATASET_NAME from config: {e}")
+            raise RuntimeError("Failed to retrieve DATASET_NAME from config.") from e
     
     async def datachange_notification(self, node: Node, val: Any, data: Any):
         """
@@ -263,9 +270,7 @@ class SubscriptionHandler:
             logger.warning(f"No monitored item found for node {node_id_str}")
             return
         
-        # Determine metric name
-        metric_name = item.get('name') if item.get('name') else display_name
-        default_tags = item.get('default_tags', {})
+        tstore_labels = item.get('tstore_labels', {})
 
         # Handle timestamp source
         timestamp_source = self.config.get('timestamp_source', 'source')
@@ -288,7 +293,7 @@ class SubscriptionHandler:
             "Server": self.server_name
         }
 
-        tags.update(default_tags) # Add default tags to the tags dictionary
+        tags.update(tstore_labels) # Add default tags to the tags dictionary
 
         # Handle optional fields
         # fields = {}
@@ -304,11 +309,11 @@ class SubscriptionHandler:
          
         # If LOG_ONLY is True, just print or log the result
         if self.operation_mode == OperationMode.LOG_ONLY.value:
-            logger.info(f"[LOG_ONLY] {metric_name}: value={val}, timestamp={timestamp}, tags={tags_str}")
+            logger.info(f"[LOG_ONLY] {self.dataset_name}: value={val}, timestamp={timestamp}, labels={tags_str}")
         else:
             # Enqueue the data into OutputTStore    
             await self.output_tstore.enqueue_data(
-                metric=metric_name,
+                metric=self.dataset_name,
                 value=val,
                 timestamp=timestamp,
                 labels=tags_str,
@@ -355,11 +360,12 @@ class OpcUaManager:
             await self.disconnect()
         if not self.client:
             self.client = await self.create_client()
+        opcua_endpoint_url = self.config.get('opcua_endpoint_url')
         retries = self.config.get("connection_retries", 3)
         first_delay = self.config.get("connection_retry_delay", 2)
         for attempt in range(1, retries + 1):
             try:
-                logger.tdebug(f"Trying to connect to {self.config.get('opcua_endpoint_url')} ...")
+                logger.tdebug(f"Trying to connect to {opcua_endpoint_url} ...")
                 await self.client.connect()
                 #await self.client.create_session()
                 #await self.client.activate_session()
@@ -367,24 +373,88 @@ class OpcUaManager:
                 self.connection_success_count += 1
                 logger.info(f"Client connected on attempt {attempt}/{retries}")
                 return self.client
-            except Exception as e:
+            except ua.UaStatusCodeError as ua_err:
                 self.connection_errors_count += 1
-                logger.error(f"Connection attempt {attempt}/{retries} failed:  {e}\n{traceback.format_exc()}")
+                status_code_name = ua.StatusCodes.get_name(ua_err.code) or "Unknown"
+                logger.error(
+                    f"Connection attempt {attempt}/{retries} failed with OPC UA status code: "
+                    f"{status_code_name} ({ua_err.code}). Reason: {ua_err}"
+                )
+                logger.debug(f"Stack trace: {traceback.format_exc()}")
                 if attempt < retries:
                     delay = min(first_delay * (2 ** (attempt - 1)), 30)
+                    logger.info(f"Retrying in {delay} seconds...")
                     await asyncio.sleep(delay)
+                else:
+                    raise RuntimeError(
+                        f"Failed to connect after {retries} retries to {opcua_endpoint_url}. "
+                        f"Last error: {status_code_name} ({ua_err})"
+                    ) from ua_err
+            except ConnectionError as ce:
+                self.connection_errors_count += 1
+                logger.error(
+                    f"Connection attempt {attempt}/{retries} failed due to network issue: {ce}. "
+                    f"Check network connectivity to {opcua_endpoint_url}"
+                )
+                logger.debug(f"Stack trace: {traceback.format_exc()}")
+                if attempt < retries:
+                    delay = min(first_delay * (2 ** (attempt - 1)), 30)
+                    logger.info(f"Retrying in {delay} seconds...")
+                    await asyncio.sleep(delay)
+                else:
+                    raise RuntimeError(
+                        f"Failed to connect after {retries} retries to {opcua_endpoint_url}. "
+                        f"Network error: {ce}"
+                    ) from ce
+            except Exception as e:
+                self.connection_errors_count += 1
+                logger.error(
+                    f"Connection attempt {attempt}/{retries} failed with unexpected error: {e}\n{traceback.format_exc()}. "
+                    f"Type: {type(e).__name__}"
+                )
+                logger.debug(f"Stack trace: {traceback.format_exc()}")
+                if attempt < retries:
+                    delay = min(first_delay * (2 ** (attempt - 1)), 30)
+                    logger.info(f"Retrying in {delay} seconds...")
+                    await asyncio.sleep(delay)
+                else:
+                    raise RuntimeError(
+                        f"Failed to connect after {retries} retries to {opcua_endpoint_url}. "
+                        f"Unexpected error: {e}"
+                    ) from e
         self.state = "Disconnected"
         raise RuntimeError(f"Unable to connect after {retries} retries")
     
     async def disconnect(self):
-        if self.client and self.state != "Disconnected":
-            try:
-                await self.client.disconnect()
-                self.state = "Disconnected"
-                logger.info("Client disconnected.")
-            except Exception as e:
-                logger.error(f"Error during disconnection: {e}")
-        self.client = None
+        """
+        Disconnect the client and log detailed information about the disconnection process.
+        """
+        if not self.client or self.state == "Disconnected":
+            logger.debug("Client already disconnected or not initialized.")
+            return
+        
+        try:
+            logger.info(f"Disconnecting from {self.config.get('opcua_endpoint_url')}. Current state: {self.state}")
+            await self.client.disconnect()
+            self.state = "Disconnected"
+            logger.info("Client successfully disconnected.")
+        except ua.UaStatusCodeError as ua_err:
+            status_code_name = ua.StatusCodes.get_name(ua_err.code) or "Unknown"
+            logger.error(
+                f"Failed to disconnect properly due to OPC UA status code: "
+                f"{status_code_name} ({ua_err.code}). Reason: {ua_err}"
+            )
+            logger.debug(f"Stack trace: {traceback.format_exc()}")
+        except ConnectionError as ce:
+            logger.error(f"Failed to disconnect due to network issue: {ce}")
+            logger.debug(f"Stack trace: {traceback.format_exc()}")
+        except Exception as e:
+            logger.error(f"Unexpected error during disconnection: {e}. Type: {type(e).__name__}")
+            logger.debug(f"Stack trace: {traceback.format_exc()}")
+        finally:
+            self.client = None
+            self.state = "Disconnected"
+            logger.info("Client set to None and state set to Disconnected.")
     
     async def restore_session(self):
         try:
@@ -507,20 +577,6 @@ class OpcUaManager:
         # Step 6: No enumeration indicators found
         return False
 
-    @staticmethod
-    async def get_server_endpoints(uri) -> List[ua.EndpointDescription]:
-        """
-        Retrieves the list of available endpoints from the OPC UA server.
-        """
-        client = Client(uri, timeout=2)
-        edps = await client.connect_and_get_server_endpoints()
-        for i, ep in enumerate(edps, start=1):
-            logger.info('Endpoint %s:', i)
-            for (n, v) in endpoint_to_strings(ep):
-                logger.info('  %s: %s', n, v)
-            logger.info('')
-        return edps
-    
     async def create_client(self) -> Client:
         """
         Creates and returns a configured OPC UA client.
@@ -534,7 +590,7 @@ class OpcUaManager:
 
         logger.info(f"CREATING OPC UA CLIENT")
 
-        opcua_endpoint_url = self.config.get('opcua_endpoint_url', 'opc.tcp://localhost:4840')
+        opcua_endpoint_url = self.config.get('opcua_endpoint_url')
         user_identity = self.config.get('user_identity', {'type': 'Anonymous'})
         security_mode = self.config.get('security_mode', 'None')
         security_policy = self.config.get('security_policy', 'None')

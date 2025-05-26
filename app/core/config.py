@@ -13,6 +13,7 @@ logger = get_logger(__name__)
 class Settings(BaseExtractorSettings):
     LOG_LEVEL: Optional[str] = "TDEBUG"
     
+    DATASET_NAME: str = "OPCUA_EXTRACTOR"
     TSTORE_API_URL: str = "http://192.168.10.100/tstore/"
     TSTORE_FLUSH_SIZE: int = 50
     OUTPUT_BATCH_SIZE: int = 5

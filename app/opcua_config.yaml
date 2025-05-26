@@ -43,44 +43,30 @@ workarounds:
   additional_valid_status_codes: ["0xC0"]
 
 # Node ID configuration
-# name          - field name to use in the output (optional)
-# node_id       - Node ID, contains namespace, identifier type, and identifier. Example node_id = "ns=3;i=1003"
-# default_tags  - extra tags to be added to the output metric (optional)
+# node_id         - Node ID, contains namespace, identifier type, and identifier. Example node_id = "ns=3;i=1003" (mandatory)
+# tstore_labels   - extra tags to be added to the output metric (optional)
+# sampling_interval - Interval in ms for sampling node values (optional)
 ## Monitored items (individual nodes)
 monitored_items:
-  - name: "Pressure"
-    node_id: "ns=1;i=1450"
-  - name: "Temperature"
-    node_id: "ns=1;s=Temperature"
-  - name: "TemperatureBahlbla"
-    node_id: "ns=1;s=TemperatureAnalogItem"
-  - name: "FanSpeed"
-    node_id: "ns=1;s=FanSpeed"
-  - name: "PumpSpeed"
-    node_id: "ns=1;s=PumpSpeed"
-  - name: "Pressure2"
-    node_id: ns=1;i=1450
-  - name: Scalar_Simulation_Boolean
-    node_id: ns=8;s=Scalar_Simulation_Boolean
-  - name: Scalar_Simulation_SByte
-    node_id: ns=8;s=Scalar_Simulation_SByte
-  - name: Scalar_Simulation_Int16
-    node_id: ns=8;s=Scalar_Simulation_Int16
-  - name: Scalar_Simulation_Int32
-    node_id: ns=8;s=Scalar_Simulation_Int32
-  - name: Scalar_Simulation_Byte
-    node_id: ns=8;s=Scalar_Simulation_Byte
-  - name: Scalar_Simulation_UInt16
-    node_id: ns=8;s=Scalar_Simulation_UInt16
-  - name: Scalar_Simulation_UInt32
-    node_id: ns=8;s=Scalar_Simulation_UInt32
-  - name: Scalar_Simulation_DateTime
-    node_id: ns=8;s=Scalar_Simulation_DateTime
-  - name: Scalar_Simulation_String
-    node_id: ns=8;s=Scalar_Simulation_String
-  - name: Scalar_Simulation_Double
-    node_id: ns=8;s=Scalar_Simulation_Double
-  - name: Scalar_Simulation_Float
-    node_id: ns=8;s=Scalar_Simulation_Float
-  - name: Static_Array_Double
-    node_id: ns=8;s=Static_Array_Double
+  - node_id: "ns=1;i=1450"
+    tstore_labels:
+      source: "opcua_server"
+      location: "caracas"
+    sampling_interval: 1000
+  # - node_id: "ns=1;s=Temperature"
+  # - node_id: "ns=1;s=TemperatureAnalogItem"
+  # - node_id: "ns=1;s=FanSpeed"
+  # - node_id: "ns=1;s=PumpSpeed"
+  # - node_id: ns=1;i=1450
+  # - node_id: ns=8;s=Scalar_Simulation_Boolean
+  # - node_id: ns=8;s=Scalar_Simulation_SByte
+  # - node_id: ns=8;s=Scalar_Simulation_Int16
+  # - node_id: ns=8;s=Scalar_Simulation_Int32
+  # - node_id: ns=8;s=Scalar_Simulation_Byte
+  # - node_id: ns=8;s=Scalar_Simulation_UInt16
+  # - node_id: ns=8;s=Scalar_Simulation_UInt32
+  # - node_id: ns=8;s=Scalar_Simulation_DateTime
+  # - node_id: ns=8;s=Scalar_Simulation_String
+  # - node_id: ns=8;s=Scalar_Simulation_Double
+  # - node_id: ns=8;s=Scalar_Simulation_Float
+  # - node_id: ns=8;s=Static_Array_Double
