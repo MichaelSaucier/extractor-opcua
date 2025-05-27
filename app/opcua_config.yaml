@@ -15,7 +15,7 @@ user_identity:
   # certificate: "base64-encoded-cert"
   # private_key: "base64-encoded-key"
 
-connection_timeout_sec: 10
+connection_timeout_sec: 1
 
 ## Monitoring parameters
 monitoring_parameters:
@@ -50,7 +50,7 @@ workarounds:
 # sampling_interval - Interval in ms for sampling node values (optional)
 ## Monitored items (individual nodes)
 monitored_items:
-  - node_id: "ns=1;i=1450"
+  - node_id: "ns=1;i=1450d"
     tstore_labels:
       source: "opcua_server"
       location: "caracas"

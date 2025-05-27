@@ -13,7 +13,7 @@ from asyncua.tools import endpoint_to_strings
 from asyncua.common.node import Node
 from asyncua.common.ua_utils import get_base_data_type
 from pydantic import ValidationError
-
+from asyncua.ua.status_codes import get_name_and_doc
 # Local application imports
 from app.core.config import settings
 from transpara import tlogging
@@ -392,7 +392,7 @@ class OpcUaManager:
                 else:
                     self.state = ConnectionState.ERROR
                     try:
-                        status_code_name, status_code_doc = ua.StatusCodes.get_name_and_doc(ua_err.code)
+                        status_code_name, status_code_doc = get_name_and_doc(ua_err.code)
                     except (TypeError, AttributeError):
                         status_code_name, status_code_doc = "Unknown", f"Invalid status code: {ua_err.code}"
                     raise RuntimeError(
@@ -741,28 +741,28 @@ class OpcUaManager:
                 # Check each node before subscribing
                 logger.info("Starting node validation")
                 nodes = []
+                valid_node_ids = []
                 for node_id in node_ids:
-                    node = self.client.get_node(node_id)
-                    for _ in range(retries): 
-                        try:
-                            display_name = await node.read_display_name()
-                            logger.info(f"Node {node_id} is valid. Display name: {display_name.Text}")
-                            nodes.append(node)
-                            break
-                        except ua.UaStatusCodeError as ua_err:
-                            self._log_ua_error(ua_err, f"Failed to validate node {node_id}")
-                            await asyncio.sleep(0.5)
-                            continue
-                        except Exception as e:
-                            logger.error(
-                                f"Failed to validate node {node_id}: {e}. Type: {type(e).__name__}"
-                            )
-                            logger.debug(f"Stack trace: {traceback.format_exc()}")
-                            await asyncio.sleep(0.5)
-                            continue
-                    else:
-                        logger.error(f"Failed to validate node {node_id} after {retries} retries")
-                        continue                    
+                    try:
+                        node = self.client.get_node(node_id)
+                        display_name = await node.read_display_name()
+                        logger.info(f"Node {node_id} is valid. Display name: {display_name.Text}")
+                        nodes.append(node)
+                        valid_node_ids.append(node_id)
+                    except ua.UaStringParsingError as e:
+                        logger.error(f"Invalid node ID {node_id}: {e}. Skipping this node.")
+                        continue
+                    except ua.UaStatusCodeError as ua_err:
+                        self._log_ua_error(ua_err, f"Failed to validate node {node_id}")
+                        logger.warning(f"Node {node_id} validation failed. Skipping this node.")
+                        continue
+                    except Exception as e:
+                        logger.error(
+                            f"Failed to validate node {node_id}: {e}. Type: {type(e).__name__}. Skipping this node."
+                        )
+                        logger.debug(f"Stack trace: {traceback.format_exc()}")
+                        continue
+
                 if not nodes:
                     logger.error(f"No valid nodes to monitor. Node IDs: {node_ids}")
                     return
@@ -828,11 +828,7 @@ class OpcUaManager:
 
                         await asyncio.sleep(0.1)  # Prevent overwhelming the server
                     except ua.UaStatusCodeError as ua_err:
-                        status_code_name = ua.StatusCodes.get_name(ua_err.code) or "Unknown"
-                        logger.error(
-                            f"Failed to subscribe to node {node_id}: "
-                            f"UA Status Code: {status_code_name} ({ua_err.code}). Reason: {ua_err}"
-                        )
+                        self._log_ua_error(ua_err, f"Failed to subscribe to node {node_id}")
                         continue
                     except Exception as e:
                         logger.error(
@@ -1093,7 +1089,7 @@ class OpcUaManager:
             extra_details: Optional dictionary of additional context (e.g., {"node_id": "ns=2;i=1234"}).
         """
         try:
-            status_code_name, status_code_doc = ua.StatusCodes.get_name_and_doc(ua_err.code)
+            status_code_name, status_code_doc = get_name_and_doc(ua_err.code)
         except (TypeError, AttributeError) as e:
             # Handle non-integer code or invalid ua_err
             logger.error(f"Invalid status code: {ua_err.code}, type: {type(ua_err.code)}, error: {e}")
