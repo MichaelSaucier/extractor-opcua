@@ -2,9 +2,9 @@ from pydantic import BaseModel
 from typing import List, Optional, Dict
 
 class MonitoredItem(BaseModel):
-    name: str
     node_id: str
-    default_tags: Optional[Dict[str, str]] = None
+    tstore_labels: Optional[Dict[str, str]] = None
+    sampling_interval: Optional[int] = None
 
 class ValidateItemsRequest(BaseModel):
     monitored_items: List[MonitoredItem]
