@@ -271,7 +271,6 @@ class SubscriptionHandler:
             return
         
         tstore_labels = item.get('tstore_labels', {})
-
         # Handle timestamp source
         timestamp_source = self.config.get('timestamp_source', 'source')
         if timestamp_source == 'gather':
@@ -289,9 +288,12 @@ class SubscriptionHandler:
             "Identifier": identifier,
             "NodeClass": node_class,
             "BrowseName": browse_name,
-            "DisplayName": display_name,
-            "Server": self.server_name
+            "DisplayName": display_name
         }
+        
+        # Add server name if it exists
+        if self.server_name:
+            tags["Server"] = self.server_name
 
         tags.update(tstore_labels) # Add default tags to the tags dictionary
 
@@ -588,7 +590,7 @@ class OpcUaManager:
             Client: A configured and connected OPC UA client instance.
         """
 
-        logger.info(f"CREATING OPC UA CLIENT")
+        logger.info(f"Creating OPC UA client for {self.config.get('opcua_endpoint_url')}")
 
         opcua_endpoint_url = self.config.get('opcua_endpoint_url')
         user_identity = self.config.get('user_identity', {'type': 'Anonymous'})
@@ -601,12 +603,13 @@ class OpcUaManager:
 
             # Handle user identity
             user_token_type = user_identity.get('type', 'Anonymous')
+            logger.info(f"Configuring authentication: {user_token_type}")
             if user_token_type == "UserName":
-                # UserName case
                 username = user_identity.get('user_name', '')
                 password = user_identity.get('password', '')
-                client.set_user(username, password)
-                logger.info(f"Using UserName: {username}")
+                client.set_user(username)
+                client.set_password(password)
+                logger.info(f"Configured UserName authentication for user: {username}")
             elif user_token_type == "Certificate":
                 if not os.path.exists(settings.CLIENT_CERT_PATH) or not os.path.exists(settings.CLIENT_KEY_PATH):
                     logger.error(f"Certificate or private key file not found: {settings.CLIENT_CERT_PATH}, {settings.CLIENT_KEY_PATH}")
@@ -614,23 +617,18 @@ class OpcUaManager:
                         f"Certificate or private key file not found: {settings.CLIENT_CERT_PATH}, {settings.CLIENT_KEY_PATH}"
                     )
                 logger.info(f"Using Certificate authentication with certificate: {settings.CLIENT_CERT_PATH}")
-                # Certificate case
-                certificate_pem = user_identity.get('certificateDataPemString', '')
-                private_key = user_identity.get('privateKey', '')
-                if certificate_pem and private_key:
-                    await client.set_security(
-                        policy=self.get_security_policy(security_policy),
-                        mode=self.get_security_mode(security_mode),
-                        certificate=settings.CLIENT_CERT_PATH,
-                        private_key=settings.CLIENT_KEY_PATH
-                    )
-                    logger.info("Using Certificate for authentication")
-                else:   
-                    logger.error("Certificate or private key not provided.")
-                    raise RuntimeError("Missing certificate or private key for Certificate-based authentication")
+
+                await client.set_security(
+                    policy=self.get_security_policy(security_policy),
+                    mode=self.get_security_mode(security_mode),
+                    certificate=settings.CLIENT_CERT_PATH,
+                    private_key=settings.CLIENT_KEY_PATH
+                )
+                logger.info("Using Certificate for authentication")
+
             elif user_token_type == "Anonymous":
                 # Anonymous case, no further action required
-                logger.info("Using Anonymous authentication")
+                logger.info("Configured Anonymous authentication")
             else:
                 logger.error(f"Unsupported user identity type: {user_token_type}")
                 raise ValueError(f"Unsupported user identity type: {user_token_type}")
@@ -644,6 +642,7 @@ class OpcUaManager:
                     certificate=settings.CLIENT_CERT_PATH,
                     private_key=settings.CLIENT_KEY_PATH
                 )
+                logger.info(f"Applied security policy: {security_policy}, mode: {security_mode}")
             else: 
                 logger.warning("No security policy specified for Certificate authentication; connection may be insecure")
                    
@@ -657,11 +656,11 @@ class OpcUaManager:
 
     async def get_server_application_name(self) -> str:
         """
-        Read the server’s ApplicationName without touching the live session.
+        Read the server's ApplicationName without touching the live session.
         Retries with exponential back-off if the attempt fails.
         
         Returns:
-            str: The server’s ApplicationName if available, else "Unknown Server".
+            str: The server's ApplicationName if available, else "Unknown Server".
         """
         logger.tdebug("Getting server application name")
         uri = self.config.get("opcua_endpoint_url", "opc.tcp://localhost:4840")
@@ -694,7 +693,7 @@ class OpcUaManager:
                         logger.error(f"Error disconnecting temporary client: {e}")
 
         logger.error(f"Failed to retrieve server application name after {retries} attempts.")
-        return "Unknown Server"
+        return ""
 
     async def monitor_values(self, monitored_items: list, output_tstore: OutputTStore, server_name: str):
         """
@@ -709,7 +708,7 @@ class OpcUaManager:
 
         # Monitoring parameters
         monitoring_params = self.config.get('monitoring_parameters', {})
-        sampling_interval = monitoring_params.get('sampling_interval', 500)
+        default_sampling_interval = monitoring_params.get('sampling_interval', 500)
         queue_size = monitoring_params.get('queue_size', 25)
 
         # Subscription parameters
@@ -745,12 +744,19 @@ class OpcUaManager:
                             logger.info(f"Node {node_id} is valid. Display name: {display_name.Text}")
                             nodes.append(node)
                             break
-                        except ua.UaStatusCodeError as e:
-                            logger.error(f"Node {node_id} is invalid. UA Status Code Error: {e}")
+                        except ua.UaStatusCodeError as ua_err:
+                            status_code_name = ua.StatusCodes.get_name(ua_err.code) or "Unknown"
+                            logger.error(
+                                f"Failed to validate node {node_id}: "
+                                f"UA Status Code: {status_code_name} ({ua_err.code}). Reason: {ua_err}"
+                            )
                             await asyncio.sleep(0.5)
                             continue
                         except Exception as e:
-                            logger.error(f"Node {node_id} is invalid or not found. Error: {e}")
+                            logger.error(
+                                f"Failed to validate node {node_id}: {e}. Type: {type(e).__name__}"
+                            )
+                            logger.debug(f"Stack trace: {traceback.format_exc()}")
                             await asyncio.sleep(0.5)
                             continue
                     else:
@@ -779,10 +785,22 @@ class OpcUaManager:
                         monitored_items_map
                     )
                 )
+                logger.info(f"Created subscription with ID {subscription.subscription_id}")
 
                 for node in nodes:
                     # Check if the node is an enumeration node
+                    node_id = str(node)
+                    item = monitored_items_map.get(node_id)
                     try:
+                        # Use per-node sampling_interval if specified, else global default
+                        node_sampling_interval = item.get('sampling_interval', default_sampling_interval)
+                        if node_sampling_interval <= 0:
+                            logger.warning(f"Invalid sampling_interval {node_sampling_interval} for node {node_id}. Using default: {default_sampling_interval}ms")
+                            node_sampling_interval = default_sampling_interval
+
+                        logger.info(f"Subscribing to node {node_id} with sampling_interval={node_sampling_interval}ms, queue_size={queue_size}")
+
+                        
                         # If we suspect it's an enum node
                         is_enum = await self.is_enumeration_node(node)
                         if is_enum:
@@ -794,52 +812,78 @@ class OpcUaManager:
                             logger.info(f"Subscribing to node {node_id} using unregistered reads")
                             await subscription.subscribe_data_change(
                                 node,
-                                sampling_interval=sampling_interval,
+                                sampling_interval=node_sampling_interval,
                                 queuesize=queue_size
-                                )
+                            )
                         else:
                             logger.info(f"Subscribing to node {node_id} using registered reads")
                             # Register node for optimized reads (if supported by server)
                             registered_node = await self.client.register_nodes([node])
                             await subscription.subscribe_data_change(
                                 registered_node[0],
-                                sampling_interval=sampling_interval,
+                                sampling_interval=node_sampling_interval,
                                 queuesize=queue_size
                                 )
 
                         await asyncio.sleep(0.1)  # Prevent overwhelming the server
-                    except ua.UaStatusCodeError as e:
-                        logger.error(f"Failed to subscribe to node {node_id}: {e}")
+                    except ua.UaStatusCodeError as ua_err:
+                        status_code_name = ua.StatusCodes.get_name(ua_err.code) or "Unknown"
+                        logger.error(
+                            f"Failed to subscribe to node {node_id}: "
+                            f"UA Status Code: {status_code_name} ({ua_err.code}). Reason: {ua_err}"
+                        )
                         continue
                     except Exception as e:
-                        logger.error(f"Error subscribing to node {node_id}: {e}")
+                        logger.error(
+                            f"Failed to subscribe to node {node_id}: {e}. Type: {type(e).__name__}"
+                        )
+                        logger.debug(f"Stack trace: {traceback.format_exc()}")
                         continue
                 # Keep subscription alive
                 while True:
                     try:
                         await asyncio.sleep(1)
                     except ConnectionError as ce:
-                        logger.error(f"Connection lost during monitoring: {ce}")
                         self.consecutive_errors += 1
+                        logger.error(
+                            f"Connection lost during monitoring: {ce}. "
+                            f"Consecutive errors: {self.consecutive_errors}. "
+                            f"Forcing reconnect: {self.force_reconnect}"
+                        )                        
                         self.force_reconnect = True
                         break
-            except ua.UaStatusCodeError as e:
+                    except asyncio.CancelledError:
+                        logger.info("Subscription task was cancelled. Exiting monitoring loop.")
+                        break
+            except ua.UaStatusCodeError as ua_err:
                 self.consecutive_errors += 1
-                if e.code in (
+                status_code_name = ua.StatusCodes.get_name(ua_err.code) or "Unknown"
+                logger.error(
+                    f"Monitoring attempt {attempt + 1}/{retries} failed: "
+                    f"UA Status Code: {status_code_name} ({ua_err.code}). Reason: {ua_err}. "
+                    f"Consecutive errors: {self.consecutive_errors}"
+                )
+                logger.debug(f"Stack trace: {traceback.format_exc()}")
+                if ua_err.code in (
                     ua.StatusCodes.BadSessionIDInvalid,
                     ua.StatusCodes.BadSessionNotActivated,
                     ua.StatusCodes.BadSecureChannelIDInvalid
                 ):
+                    logger.warning("Session or secure channel invalid, forcing reconnect")
                     self.force_reconnect = True
                 if self.consecutive_errors >= self.reconnect_error_threshold:
+                    logger.warning(f"Reached error threshold ({self.reconnect_error_threshold}), forcing reconnect")
                     self.force_reconnect = True
-                logger.error(f"OPC UA error on attempt {attempt + 1}/{retries}: {e}. Consecutive errors: {self.consecutive_errors}")
                 if attempt < retries - 1:
                     await asyncio.sleep(retry_timeout)
                 continue
             except Exception as e:
                 self.consecutive_errors += 1
-                logger.error(f"Monitoring error on attempt {attempt + 1}/{retries}: {e}. Consecutive errors: {self.consecutive_errors}")
+                logger.error(
+                    f"Monitoring attempt {attempt + 1}/{retries} failed: {e}. "
+                    f"Type: {type(e).__name__}. Consecutive errors: {self.consecutive_errors}"
+                )
+                logger.debug(f"Stack trace: {traceback.format_exc()}")
                 if attempt < retries - 1:
                     await asyncio.sleep(retry_timeout)
                 continue
@@ -847,14 +891,16 @@ class OpcUaManager:
                 # Reset error counter on success
                 self.consecutive_errors = 0
                 self.force_reconnect = False
+                logger.info("Monitoring started successfully")
                 return  # Success
             finally:
                 if subscription:
                     try:
-                        logger.info("Canceling subscription")
+                        logger.info(f"Deleting subscription with ID {subscription.subscription_id}")
                         await subscription.delete()
                     except Exception as e:
-                        logger.error(f"Error canceling subscription: {e}")
+                        logger.error(f"Failed to delete subscription: {e}. Type: {type(e).__name__}")
+                        logger.debug(f"Stack trace: {traceback.format_exc()}")
         # All retries failed
         logger.error(f"Failed to monitor nodes after {retries} attempts. Node IDs: {node_ids}, Consecutive errors: {self.consecutive_errors}")
         raise RuntimeError(f"Failed to monitor nodes after {retries} attempts")
@@ -877,16 +923,10 @@ class OpcUaManager:
                 logger.error("No monitored items found. Skipping monitoring.")
                 return
             
-            #node_ids = [item['node_id'] for item in monitored_items]
-
-            logger.info(f"""
-                ================= OPC UA  Monitored Items ===============
-                {pformat(monitored_items)}
-                =========================================================
-            """)
-
             # Fetch and log the server name
             server_name = await self.get_server_application_name()
+
+
 
             # Create and connect the OPC UA client
             await self.ensure_connected() # Ensure the client is connected

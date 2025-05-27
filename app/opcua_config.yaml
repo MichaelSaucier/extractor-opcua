@@ -53,20 +53,8 @@ monitored_items:
       source: "opcua_server"
       location: "caracas"
     sampling_interval: 1000
-  # - node_id: "ns=1;s=Temperature"
-  # - node_id: "ns=1;s=TemperatureAnalogItem"
-  # - node_id: "ns=1;s=FanSpeed"
-  # - node_id: "ns=1;s=PumpSpeed"
-  # - node_id: ns=1;i=1450
-  # - node_id: ns=8;s=Scalar_Simulation_Boolean
-  # - node_id: ns=8;s=Scalar_Simulation_SByte
-  # - node_id: ns=8;s=Scalar_Simulation_Int16
-  # - node_id: ns=8;s=Scalar_Simulation_Int32
-  # - node_id: ns=8;s=Scalar_Simulation_Byte
-  # - node_id: ns=8;s=Scalar_Simulation_UInt16
-  # - node_id: ns=8;s=Scalar_Simulation_UInt32
-  # - node_id: ns=8;s=Scalar_Simulation_DateTime
-  # - node_id: ns=8;s=Scalar_Simulation_String
-  # - node_id: ns=8;s=Scalar_Simulation_Double
-  # - node_id: ns=8;s=Scalar_Simulation_Float
-  # - node_id: ns=8;s=Static_Array_Double
+  - node_id: "ns=1;s=FanSpeed"
+  - node_id: "ns=1;s=Pressure"
+  - node_id: "ns=1;s=PumpSpeed"
+  - node_id: "ns=1;s=Temperature"
+  - node_id: "ns=1;s=TemperatureAnalogItem"
