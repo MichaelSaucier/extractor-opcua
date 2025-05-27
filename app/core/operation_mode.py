@@ -7,3 +7,12 @@ class OperationMode(Enum):
 
     def __str__(self):
         return self.name.lower()
+
+class ConnectionState(Enum):
+    DISCONNECTED = "DISCONNECTED"
+    CONNECTED = "CONNECTED"
+    CONNECTING = "CONNECTING"  # Optional: for transitional state during connection attempts
+    ERROR = "ERROR"  # Optional: for failed states after max retries
+
+    def __str__(self):
+        return self.value

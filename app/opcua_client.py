@@ -22,7 +22,7 @@ from transpara.internal.output_tstore import OutputTStore
 # Typing imports
 from typing import Any, List, Dict, Optional
 
-from app.core.operation_mode import OperationMode
+from app.core.operation_mode import ConnectionState, OperationMode
 from app.models import MonitoredItem, TEnum
 import logging
 # Configure logging levels
@@ -223,6 +223,7 @@ class SubscriptionHandler:
         self.operation_mode = operation_mode
         self.config = config
         self.monitored_items_map = monitored_items_map
+        self.additional_valid_status_codes = config.get('workarounds', {}).get('additional_valid_status_codes', [])
         try:
             self.dataset_name = settings.DATASET_NAME
             if self.dataset_name is None:
@@ -331,7 +332,10 @@ class OpcUaManager:
         self.client: Client = None
         self.config = config
         self.enum_cache = {}  # Cache for Enum Mappings
-        self.state = "Disconnected" # tracking the connection state
+
+        self.connection_timeout_sec = config.get('connection_timeout_sec', 30)
+
+        self.state = ConnectionState.DISCONNECTED # tracking the connection state
         self.force_reconnect = False # force a reconnect to the server
         self.consecutive_errors = 0  # Added for reconnection logic
         self.reconnect_error_threshold = config.get('reconnect_error_threshold', 2)
@@ -347,7 +351,7 @@ class OpcUaManager:
         Re-connect silently if necessary (does **not** increment
         consecutive_errors).
         """
-        if self.force_reconnect or self.state != "Connected":
+        if self.force_reconnect or self.state != ConnectionState.CONNECTED:
             await self.ensure_connected()
             self.force_reconnect = False
     
@@ -356,7 +360,7 @@ class OpcUaManager:
         Make sure `self.client` is connected.
         Retries with simple exponential back-off when the first attempt fails.
         """
-        if self.state == "Connected" and not self.force_reconnect:
+        if self.state == ConnectionState.CONNECTED and not self.force_reconnect:
             return self.client
         if self.client:
             await self.disconnect()
@@ -365,32 +369,35 @@ class OpcUaManager:
         opcua_endpoint_url = self.config.get('opcua_endpoint_url')
         retries = self.config.get("connection_retries", 3)
         first_delay = self.config.get("connection_retry_delay", 2)
+        self.state = ConnectionState.CONNECTING  # Set transitional state
         for attempt in range(1, retries + 1):
             try:
                 logger.tdebug(f"Trying to connect to {opcua_endpoint_url} ...")
                 await self.client.connect()
-                #await self.client.create_session()
-                #await self.client.activate_session()
-                self.state = "Connected"
+                self.state = ConnectionState.CONNECTED
                 self.connection_success_count += 1
                 logger.info(f"Client connected on attempt {attempt}/{retries}")
                 return self.client
             except ua.UaStatusCodeError as ua_err:
                 self.connection_errors_count += 1
-                status_code_name = ua.StatusCodes.get_name(ua_err.code) or "Unknown"
-                logger.error(
-                    f"Connection attempt {attempt}/{retries} failed with OPC UA status code: "
-                    f"{status_code_name} ({ua_err.code}). Reason: {ua_err}"
+                self._log_ua_error(
+                    ua_err,
+                    f"Connection attempt {attempt}/{retries} failed",
+                    extra_details={"endpoint": opcua_endpoint_url}
                 )
-                logger.debug(f"Stack trace: {traceback.format_exc()}")
                 if attempt < retries:
                     delay = min(first_delay * (2 ** (attempt - 1)), 30)
-                    logger.info(f"Retrying in {delay} seconds...")
+                    logger.info(f"Retrying connection to {opcua_endpoint_url} in {delay} seconds...")
                     await asyncio.sleep(delay)
                 else:
+                    self.state = ConnectionState.ERROR
+                    try:
+                        status_code_name, status_code_doc = ua.StatusCodes.get_name_and_doc(ua_err.code)
+                    except (TypeError, AttributeError):
+                        status_code_name, status_code_doc = "Unknown", f"Invalid status code: {ua_err.code}"
                     raise RuntimeError(
                         f"Failed to connect after {retries} retries to {opcua_endpoint_url}. "
-                        f"Last error: {status_code_name} ({ua_err})"
+                        f"Last error: {status_code_name} ({status_code_doc})"
                     ) from ua_err
             except ConnectionError as ce:
                 self.connection_errors_count += 1
@@ -404,6 +411,7 @@ class OpcUaManager:
                     logger.info(f"Retrying in {delay} seconds...")
                     await asyncio.sleep(delay)
                 else:
+                    self.state = ConnectionState.ERROR
                     raise RuntimeError(
                         f"Failed to connect after {retries} retries to {opcua_endpoint_url}. "
                         f"Network error: {ce}"
@@ -420,33 +428,29 @@ class OpcUaManager:
                     logger.info(f"Retrying in {delay} seconds...")
                     await asyncio.sleep(delay)
                 else:
+                    self.state = ConnectionState.ERROR
                     raise RuntimeError(
                         f"Failed to connect after {retries} retries to {opcua_endpoint_url}. "
                         f"Unexpected error: {e}"
                     ) from e
-        self.state = "Disconnected"
+        self.state = ConnectionState.DISCONNECTED
         raise RuntimeError(f"Unable to connect after {retries} retries")
     
     async def disconnect(self):
         """
         Disconnect the client and log detailed information about the disconnection process.
         """
-        if not self.client or self.state == "Disconnected":
+        if not self.client or self.state == ConnectionState.DISCONNECTED:
             logger.debug("Client already disconnected or not initialized.")
             return
         
         try:
             logger.info(f"Disconnecting from {self.config.get('opcua_endpoint_url')}. Current state: {self.state}")
             await self.client.disconnect()
-            self.state = "Disconnected"
+            self.state = ConnectionState.DISCONNECTED
             logger.info("Client successfully disconnected.")
         except ua.UaStatusCodeError as ua_err:
-            status_code_name = ua.StatusCodes.get_name(ua_err.code) or "Unknown"
-            logger.error(
-                f"Failed to disconnect properly due to OPC UA status code: "
-                f"{status_code_name} ({ua_err.code}). Reason: {ua_err}"
-            )
-            logger.debug(f"Stack trace: {traceback.format_exc()}")
+            self._log_ua_error(ua_err, "Failed to disconnect")
         except ConnectionError as ce:
             logger.error(f"Failed to disconnect due to network issue: {ce}")
             logger.debug(f"Stack trace: {traceback.format_exc()}")
@@ -455,7 +459,7 @@ class OpcUaManager:
             logger.debug(f"Stack trace: {traceback.format_exc()}")
         finally:
             self.client = None
-            self.state = "Disconnected"
+            self.state = ConnectionState.DISCONNECTED
             logger.info("Client set to None and state set to Disconnected.")
     
     async def restore_session(self):
@@ -599,7 +603,7 @@ class OpcUaManager:
 
         try:
             # Create OPC UA client
-            client = Client(url=opcua_endpoint_url, timeout=30)
+            client = Client(url=opcua_endpoint_url, timeout=self.connection_timeout_sec)
 
             # Handle user identity
             user_token_type = user_identity.get('type', 'Anonymous')
@@ -670,7 +674,7 @@ class OpcUaManager:
         for attempt in range(1, retries + 1):
             try:
                 logger.tdebug(f"Attempt {attempt} of {retries} for getting server application name")
-                tmp = Client(uri, timeout=2)
+                tmp = Client(uri, timeout=self.connection_timeout_sec)
                 logger.tdebug(f"Connecting to temporary client")
                 edps = await tmp.connect_and_get_server_endpoints()
                 await tmp.disconnect()
@@ -735,6 +739,7 @@ class OpcUaManager:
                 )
 
                 # Check each node before subscribing
+                logger.info("Starting node validation")
                 nodes = []
                 for node_id in node_ids:
                     node = self.client.get_node(node_id)
@@ -745,11 +750,7 @@ class OpcUaManager:
                             nodes.append(node)
                             break
                         except ua.UaStatusCodeError as ua_err:
-                            status_code_name = ua.StatusCodes.get_name(ua_err.code) or "Unknown"
-                            logger.error(
-                                f"Failed to validate node {node_id}: "
-                                f"UA Status Code: {status_code_name} ({ua_err.code}). Reason: {ua_err}"
-                            )
+                            self._log_ua_error(ua_err, f"Failed to validate node {node_id}")
                             await asyncio.sleep(0.5)
                             continue
                         except Exception as e:
@@ -857,13 +858,11 @@ class OpcUaManager:
                         break
             except ua.UaStatusCodeError as ua_err:
                 self.consecutive_errors += 1
-                status_code_name = ua.StatusCodes.get_name(ua_err.code) or "Unknown"
-                logger.error(
-                    f"Monitoring attempt {attempt + 1}/{retries} failed: "
-                    f"UA Status Code: {status_code_name} ({ua_err.code}). Reason: {ua_err}. "
-                    f"Consecutive errors: {self.consecutive_errors}"
+                self._log_ua_error(
+                    ua_err,
+                    f"Monitoring attempt {attempt + 1}/{retries} failed",
+                    extra_details={"node_count": len(node_ids), "endpoint": self.config['opcua_endpoint_url']}
                 )
-                logger.debug(f"Stack trace: {traceback.format_exc()}")
                 if ua_err.code in (
                     ua.StatusCodes.BadSessionIDInvalid,
                     ua.StatusCodes.BadSessionNotActivated,
@@ -1083,3 +1082,34 @@ class OpcUaManager:
                 })
         
         return item_details
+
+    def _log_ua_error(self, ua_err: ua.UaStatusCodeError, context: str, extra_details: dict = None):
+        """
+        Log a UaStatusCodeError with status code name, code, description, and optional context details.
+        
+        Args:
+            ua_err: The UaStatusCodeError instance.
+            context: A string describing the error context (e.g., "Failed to connect").
+            extra_details: Optional dictionary of additional context (e.g., {"node_id": "ns=2;i=1234"}).
+        """
+        try:
+            status_code_name, status_code_doc = ua.StatusCodes.get_name_and_doc(ua_err.code)
+        except (TypeError, AttributeError) as e:
+            # Handle non-integer code or invalid ua_err
+            logger.error(f"Invalid status code: {ua_err.code}, type: {type(ua_err.code)}, error: {e}")
+            status_code_name = "Unknown"
+            status_code_doc = f"Invalid status code: {ua_err.code}"
+        
+        # Check if ua_err has a custom message different from status_code_doc
+        ua_err_message = str(ua_err)
+        if ua_err_message != status_code_doc:
+            extra_details = extra_details.copy() if extra_details else {}
+            extra_details["server_message"] = ua_err_message
+
+        error_msg = f"{context}: UA Status Code: {status_code_name} ({ua_err.code:#010x}). Reason: {status_code_doc}"
+        if extra_details:
+            details_str = ", ".join(f"{k}={v}" for k, v in extra_details.items())
+            error_msg += f" ({details_str})"
+        
+        logger.error(error_msg)
+        logger.debug(f"Stack trace: {traceback.format_exc()}")
