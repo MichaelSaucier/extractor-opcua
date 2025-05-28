@@ -6,7 +6,7 @@ from transpara import tlogging
 
 # Import the new OOP-based manager and models
 from app.opcua_client import OpcUaManager
-from app.models import ValidateItemsRequest
+from app.schemas import ValidateItemsRequest
 
 logger = tlogging.get_logger(__name__)
 router = APIRouter()

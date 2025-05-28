@@ -23,7 +23,7 @@ from transpara.internal.output_tstore import OutputTStore
 from typing import Any, List, Dict, Optional
 
 from app.core.operation_mode import ConnectionState, OperationMode
-from app.models import MonitoredItem, TEnum
+from app.schemas import MonitoredItem, TEnum, UserIdentityType
 import logging
 # Configure logging levels
 logging.getLogger('asyncua').setLevel(logging.WARNING)
@@ -217,10 +217,9 @@ class SubscriptionHandler:
     https://github.com/FreeOpcUa/opcua-asyncio/blob/master/asyncua/client/client.py#L732
     """
     # We need to pass output_tstore to the SubscriptionHandler class so that it can be used inside the datachange_notification() function
-    def __init__(self, output_tstore: OutputTStore, server_name: str, operation_mode: str, config: dict, monitored_items_map: dict):
+    def __init__(self, output_tstore: OutputTStore, server_name: str, config: dict, monitored_items_map: dict):
         self.output_tstore = output_tstore
         self.server_name = server_name
-        self.operation_mode = operation_mode
         self.config = config
         self.monitored_items_map = monitored_items_map
         self.additional_valid_status_codes = config.get('workarounds', {}).get('additional_valid_status_codes', [])
@@ -275,7 +274,7 @@ class SubscriptionHandler:
         # Handle timestamp source
         timestamp_source = self.config.get('timestamp_source', 'source')
         if timestamp_source == 'gather':
-            timestamp = datetime.now(datetime.timezone.utc)
+            timestamp = datetime.datetime.now(datetime.timezone.utc)
         elif timestamp_source == 'server':
             timestamp = data.monitored_item.Value.ServerTimestamp
         else:  # source
@@ -311,7 +310,7 @@ class SubscriptionHandler:
         tags_str = ",".join([f"{k}={v}" for k, v in tags.items()])
          
         # If LOG_ONLY is True, just print or log the result
-        if self.operation_mode == OperationMode.LOG_ONLY.value:
+        if settings.OPERATION_MODE == OperationMode.LOG_ONLY.value:
             logger.info(f"[LOG_ONLY] {self.dataset_name}: value={val}, timestamp={timestamp}, labels={tags_str}")
         else:
             # Enqueue the data into OutputTStore    
@@ -332,6 +331,7 @@ class OpcUaManager:
         self.client: Client = None
         self.config = config
         self.enum_cache = {}  # Cache for Enum Mappings
+        self.subscriptions = []  # Track active subscriptions
 
         self.connection_timeout_sec = config.get('connection_timeout_sec', 30)
 
@@ -446,6 +446,14 @@ class OpcUaManager:
         
         try:
             logger.info(f"Disconnecting from {self.config.get('opcua_endpoint_url')}. Current state: {self.state}")
+            # Delete all active subscriptions
+            for subscription in self.subscriptions:
+                try:
+                    logger.info(f"Deleting subscription with ID {subscription.subscription_id}")
+                    await subscription.delete()
+                except Exception as e:
+                    logger.error(f"Failed to delete subscription: {e}")
+            self.subscriptions.clear()
             await self.client.disconnect()
             self.state = ConnectionState.DISCONNECTED
             logger.info("Client successfully disconnected.")
@@ -608,13 +616,13 @@ class OpcUaManager:
             # Handle user identity
             user_token_type = user_identity.get('auth_method', 'Anonymous')
             logger.info(f"Configuring authentication: {user_token_type}")
-            if user_token_type == "UserName":
+            if user_token_type == UserIdentityType.USERNAME_PASSWORD.value:
                 username = user_identity.get('username', '')
                 password = user_identity.get('password', '')
                 client.set_user(username)
                 client.set_password(password)
                 logger.info(f"Configured UserName authentication for user: {username}")
-            elif user_token_type == "Certificate":
+            elif user_token_type == UserIdentityType.CERTIFICATE.value:
                 if not os.path.exists(settings.CLIENT_CERT_PATH) or not os.path.exists(settings.CLIENT_KEY_PATH):
                     logger.error(f"Certificate or private key file not found: {settings.CLIENT_CERT_PATH}, {settings.CLIENT_KEY_PATH}")
                     raise FileNotFoundError(
@@ -630,7 +638,7 @@ class OpcUaManager:
                 )
                 logger.info("Using Certificate for authentication")
 
-            elif user_token_type == "Anonymous":
+            elif user_token_type == UserIdentityType.ANONYMOUS.value:
                 # Anonymous case, no further action required
                 logger.info("Configured Anonymous authentication")
             else:
@@ -780,13 +788,13 @@ class OpcUaManager:
                     sub_params,
                     SubscriptionHandler(
                         output_tstore, 
-                        server_name, 
-                        settings.OPERATION_MODE, 
+                        server_name,  
                         self.config,
                         monitored_items_map
                     )
                 )
                 logger.info(f"Created subscription with ID {subscription.subscription_id}")
+                self.subscriptions.append(subscription)
 
                 for node in nodes:
                     # Check if the node is an enumeration node

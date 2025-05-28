@@ -4,7 +4,8 @@ from fastapi.responses import RedirectResponse
 
 from app.core.config import settings
 from fastapi.middleware.cors import CORSMiddleware
-from app.api.routers.tests import router
+from app.api.endpoints import tests
+from app.api.endpoints import opcua_settings
 
 
 root_router = APIRouter()
@@ -18,7 +19,8 @@ async def root():
         return RedirectResponse(url=f'{settings.BASE_PATH}/docs')
 
 
-app.include_router(router)
+app.include_router(tests.router)
+app.include_router(opcua_settings.router)
 app.include_router(root_router)
         
 

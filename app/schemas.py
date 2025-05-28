@@ -1,6 +1,8 @@
 from pydantic import BaseModel
 from typing import List, Optional, Dict
 from enum import Enum
+from app.core.operation_mode import OperationMode
+
 class SecurityMode(Enum):
     NONE = "None"
     SIGN = "Sign"
@@ -26,8 +28,14 @@ class MonitoredItem(BaseModel):
     tstore_labels: Optional[Dict[str, str]] = None
     sampling_interval: Optional[int] = None
 
+    class Config:
+        use_enum_values = True
+
 class ValidateItemsRequest(BaseModel):
     monitored_items: List[MonitoredItem]
+
+    class Config:
+        use_enum_values = True
 
 class TEnum(BaseModel):
     id: Optional[int] = None
@@ -35,23 +43,38 @@ class TEnum(BaseModel):
     states: Optional[Dict[int, str]] = None
     alias: Optional[str] = None
 
+    class Config:
+        use_enum_values = True
+
 class UserIdentity(BaseModel):
     auth_method: UserIdentityType = UserIdentityType.ANONYMOUS
     username: Optional[str] = None
     password: Optional[str] = None
     certificate: Optional[str] = None
     private_key: Optional[str] = None
-    
+
+    class Config:
+        use_enum_values = True
+
 class MonitoringParameters(BaseModel):
     sampling_interval: int = 200
     queue_size: int = 25
 
+    class Config:
+        use_enum_values = True
+
 class SubscriptionParameters(BaseModel):
     publishing_interval: int = 250
+
+    class Config:
+        use_enum_values = True
 
 class Workarounds(BaseModel):
     use_unregistered_reads: bool = True
     additional_valid_status_codes: Optional[List[str]] = None
+
+    class Config:
+        use_enum_values = True
 
 class Config(BaseModel):
     opcua_endpoint_url: str
@@ -66,5 +89,23 @@ class Config(BaseModel):
     read_retry_count: int = 3
     timestamp_source: TimestampSource = TimestampSource.GATHER
     workarounds: Workarounds = Workarounds()
-    monitored_items: List[MonitoredItem] = [] 
-    
+    monitored_items: List[MonitoredItem] = []
+
+    class Config:
+        use_enum_values = True
+
+class OpcuaExtractorProperties(BaseModel):
+    log_level: str = "TDEBUG"
+    dataset_name: str = "OPCUA_EXTRACTOR"
+    operation_mode: OperationMode = OperationMode.CONFIG
+    base_path: str = "/api/v1"
+    tstore_api_url: str = "http://192.168.10.100/tstore/"
+    tstore_flush_interval_seconds: int = 10
+    tstore_flush_size: int = 50
+    output_batch_size: int = 5
+    source_tz: str = "UTC"
+    log_enqueuing: bool = False
+    opcua_config: Config
+
+    class Config:
+        use_enum_values = True
