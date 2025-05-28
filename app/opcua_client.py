@@ -597,7 +597,7 @@ class OpcUaManager:
         logger.info(f"Creating OPC UA client for {self.config.get('opcua_endpoint_url')}")
 
         opcua_endpoint_url = self.config.get('opcua_endpoint_url')
-        user_identity = self.config.get('user_identity', {'type': 'Anonymous'})
+        user_identity = self.config.get('user_identity', {'auth_method': 'Anonymous'})
         security_mode = self.config.get('security_mode', 'None')
         security_policy = self.config.get('security_policy', 'None')
 
@@ -606,10 +606,10 @@ class OpcUaManager:
             client = Client(url=opcua_endpoint_url, timeout=self.connection_timeout_sec)
 
             # Handle user identity
-            user_token_type = user_identity.get('type', 'Anonymous')
+            user_token_type = user_identity.get('auth_method', 'Anonymous')
             logger.info(f"Configuring authentication: {user_token_type}")
             if user_token_type == "UserName":
-                username = user_identity.get('user_name', '')
+                username = user_identity.get('username', '')
                 password = user_identity.get('password', '')
                 client.set_user(username)
                 client.set_password(password)

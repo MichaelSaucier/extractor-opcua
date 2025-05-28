@@ -9,13 +9,13 @@ opcua_endpoint_url: opc.tcp://opcuademo.sterfive.com:26543
 
 ## User identity configuration
 user_identity:
-  type: Anonymous  # Options: Anonymous, UserName, Certificate
-  # user_name: user1
+  auth_method: Anonymous  # Options: Anonymous, UserName, Certificate
+  # username: user1
   # password: password1
   # certificate: "base64-encoded-cert"
   # private_key: "base64-encoded-key"
 
-connection_timeout_sec: 1
+connection_timeout_sec: 30
 
 ## Monitoring parameters
 monitoring_parameters:
