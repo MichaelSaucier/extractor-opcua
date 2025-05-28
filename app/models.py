@@ -39,8 +39,8 @@ class UserIdentity(BaseModel):
     auth_method: UserIdentityType = UserIdentityType.ANONYMOUS
     username: Optional[str] = None
     password: Optional[str] = None
-    client_cert: Optional[str] = None
-    client_key: Optional[str] = None
+    certificate: Optional[str] = None
+    private_key: Optional[str] = None
     
 class MonitoringParameters(BaseModel):
     sampling_interval: int = 200
