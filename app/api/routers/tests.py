@@ -72,6 +72,11 @@ async def test_connection(opcua_endpoint_url: str):
         config = {"opcua_endpoint_url": opcua_endpoint_url}
         manager = OpcUaManager(config)
         client = await manager.create_client()
+
+        # Attempt to connect to the server
+        await client.connect()
+        
+        # Disconnect after successful connection
         await client.disconnect()  # Disconnect after testing
         return {"status": "Connection successful"}
     except Exception as e:
