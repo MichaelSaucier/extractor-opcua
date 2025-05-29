@@ -35,44 +35,22 @@ async def manage_resources():
         logger.error(f"Error initializing resources: {e}", exc_info=True)
         raise
     finally:
-        logger.info("Shutting down application resources...")
-        shutdown_timeout = 5.0  # seconds
-        
-        # Cancel tasks with timeout
-        if opcua_task:
-            opcua_task.cancel()
-        if tstore_task:
-            tstore_task.cancel()
-        
+        logger.info("Shutting down resources...")
+        for task in (opcua_task, tstore_task):
+            if task:
+                task.cancel()
         try:
-            await asyncio.wait_for(
-                asyncio.gather(
-                    opcua_task, 
-                    tstore_task, 
-                    return_exceptions=True
-                ),
-                timeout=shutdown_timeout
-            )
+            await asyncio.wait([t for t in (opcua_task, tstore_task) if t], timeout=5.0)
         except asyncio.TimeoutError:
-            logger.error("Timeout during resource shutdown")
+            logger.error("Timeout during shutdown")
         
-        # Disconnect OPC UA client
         if opcua_manager:
-            try:
-                await opcua_manager.disconnect()
-            except Exception as e:
-                logger.error(f"Error disconnecting OpcUaManager: {e}", exc_info=True)
-        
-        logger.info("Application shutdown completed.")
+            await opcua_manager.disconnect()
 
 async def main():
     """Main application loop to manage operation modes and resources."""
     tasks_running = False
     manage_resources_context = None
-    output_tstore = None
-    opcua_manager = None
-    opcua_task = None
-    tstore_task = None
     previous_mode = None  
 
     # Initialize config update event
@@ -109,7 +87,7 @@ async def main():
 
                 # Check for configuration updates
                 try:
-                    await asyncio.wait_for(settings.wait_for_config_update(), timeout=0.1)
+                    await asyncio.wait_for(settings.wait_for_config_update(), timeout=1)
                     logger.info("Configuration update detected. Re-evaluating operation mode...")
                     config_updated = True
                 except asyncio.TimeoutError:
@@ -129,33 +107,17 @@ async def main():
                                 logger.error(f"Error shutting down resources: {e}", exc_info=True)
                                 logger.error(f"Error shutting down resources: {e}", exc_info=True)
                                 # Reset context variables after exit
-                                output_tstore = None
-                                opcua_manager = None
-                                opcua_task = None
-                                tstore_task = None
                                 tasks_running = False
                         logger.info(f"Entering {operation_mode.name} mode: Starting resources.")
-                        try:
+                        async with manage_resources() as _:
                             manage_resources_context = manage_resources()
-                            output_tstore, opcua_manager, opcua_task, tstore_task = await manage_resources_context.__aenter__()
+                            await manage_resources_context.__aenter__()
                             tasks_running = True
-                        except Exception as e:
-                            logger.error(f"Failed to start resources in {operation_mode.name} mode: {e}", exc_info=True)
-                            await asyncio.sleep(5)  # Retry after delay
-                            continue
-                elif operation_mode == OperationMode.CONFIG:
-                    if tasks_running:
-                        logger.info("Entering CONFIG mode: Stopping resources.")
-                        try:
-                            await manage_resources_context.__aexit__(None, None, None)
-                        except Exception as e:
-                            logger.error(f"Error shutting down resources: {e}", exc_info=True)
-                        tasks_running = False
-                        output_tstore = None
-                        opcua_manager = None
-                        opcua_task = None
-                        tstore_task = None
-
+                elif operation_mode == OperationMode.CONFIG and tasks_running:
+                    logger.info("Entering CONFIG mode: Stopping resources.")
+                    await manage_resources_context.__aexit__(None, None, None)
+                    tasks_running = False
+                previous_mode = operation_mode
                 await asyncio.sleep(1)  # Prevent CPU overuse
             except ValueError as e:
                 logger.error(f"Invalid operation mode: {settings.OPERATION_MODE}")
