@@ -109,3 +109,14 @@ class OpcuaExtractorProperties(BaseModel):
 
     class Config:
         use_enum_values = True
+
+
+class TestConnectionRequest(BaseModel):
+    opcua_endpoint_url: str
+    user_identity: Optional[UserIdentity] = UserIdentity()
+    security_mode: Optional[SecurityMode] = SecurityMode.NONE
+    security_policy: Optional[SecurityPolicy] = SecurityPolicy.NONE
+    connection_timeout_sec: Optional[int] = 30
+
+    class Config:
+        use_enum_values = True

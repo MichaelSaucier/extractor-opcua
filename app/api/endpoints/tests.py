@@ -6,7 +6,7 @@ from transpara import tlogging
 
 # Import the new OOP-based manager and models
 from app.opcua_client import OpcUaManager
-from app.schemas import ValidateItemsRequest
+from app.schemas import TestConnectionRequest, ValidateItemsRequest
 
 logger = tlogging.get_logger(__name__)
 router = APIRouter()
@@ -56,8 +56,8 @@ async def validate_items(request: ValidateItemsRequest):
 
 
 # Test connection to the OPC UA server
-@router.get("/test-connection")
-async def test_connection(opcua_endpoint_url: str):
+@router.post("/test-connection", summary="Test OPC UA Server Connection")
+async def test_connection(request: TestConnectionRequest):
     """
     Test connection to the specified OPC UA endpoint.
     
@@ -69,8 +69,20 @@ async def test_connection(opcua_endpoint_url: str):
     """
     try:
         # Build a minimal configuration for testing using the provided endpoint URL
-        config = {"opcua_endpoint_url": opcua_endpoint_url}
-        manager = OpcUaManager(config)
+        # Load a copy of the current OPC UA configuration
+        current_config = settings.OPCUA_CONFIG.copy()
+
+        # Update the configuration with values from the request
+        current_config.update({
+            "opcua_endpoint_url": str(request.opcua_endpoint_url),
+            "user_identity": request.user_identity.model_dump() if request.user_identity else {"auth_method": "Anonymous"},
+            "security_mode": str(request.security_mode) if request.security_mode else "None",
+            "security_policy": str(request.security_policy) if request.security_policy else "None",
+            "connection_timeout_sec": int(request.connection_timeout_sec) if request.connection_timeout_sec is not None else 10
+        })
+
+        logger.tdebug(f"Testing connection with config: {current_config}")
+        manager = OpcUaManager(current_config)
         client = await manager.create_client()
 
         # Attempt to connect to the server
@@ -80,10 +92,10 @@ async def test_connection(opcua_endpoint_url: str):
         await client.disconnect()  # Disconnect after testing
         return {"status": "Connection successful"}
     except Exception as e:
-        logger.error(f"Failed to connect to OPC UA server at {opcua_endpoint_url}: {e}")
+        logger.error(f"Failed to connect to OPC UA server at {request.opcua_endpoint_url}: {e}")
         raise HTTPException(
             status_code=500, 
-            detail=f"Failed to connect to OPC UA server at {opcua_endpoint_url}: {str(e)}"
+            detail=f"Failed to connect to OPC UA server at {request.opcua_endpoint_url}: {str(e)}"
         )
 
 
