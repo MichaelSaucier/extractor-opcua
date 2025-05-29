@@ -18,27 +18,51 @@ logger = tlogging.get_logger(__name__)
 async def manage_resources():
     """Context manager to initialize and clean up application resources."""
     logger.info("Initializing application resources...")
-    # Initialize TStore
-    output_tstore = OutputTStore(settings)
-    # Initialize OPCUA
-    opcua_manager = OpcUaManager(settings.OPCUA_CONFIG)
-    
-    # Start OPCUA client
-    opcua_task = asyncio.create_task(opcua_manager.start_client(output_tstore))
-    # Start TStore
-    tstore_task = asyncio.create_task(output_tstore.send_data_loop())
-
+    output_tstore = None
+    opcua_manager = None
+    opcua_task = None
+    tstore_task = None
     try:
+        output_tstore = OutputTStore(settings)
+        opcua_manager = OpcUaManager(settings.OPCUA_CONFIG)
+
+        opcua_task = asyncio.create_task(opcua_manager.start_client(output_tstore))
+        if OperationMode(settings.OPERATION_MODE) == OperationMode.ACTIVE:
+            tstore_task = asyncio.create_task(output_tstore.send_data_loop())
+
         yield output_tstore, opcua_manager, opcua_task, tstore_task
+    except Exception as e:
+        logger.error(f"Error initializing resources: {e}", exc_info=True)
+        raise
     finally:
         logger.info("Shutting down application resources...")
-        # Cancel running tasks
-        opcua_task.cancel()
-        tstore_task.cancel()
-        # Wait for tasks to complete or raise exceptions
-        await asyncio.gather(opcua_task, tstore_task, return_exceptions=True)
-        # Explicitly disconnect OpcUaManager to ensure subscriptions are cleaned up
-        await opcua_manager.disconnect()
+        shutdown_timeout = 5.0  # seconds
+        
+        # Cancel tasks with timeout
+        if opcua_task:
+            opcua_task.cancel()
+        if tstore_task:
+            tstore_task.cancel()
+        
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(
+                    opcua_task, 
+                    tstore_task, 
+                    return_exceptions=True
+                ),
+                timeout=shutdown_timeout
+            )
+        except asyncio.TimeoutError:
+            logger.error("Timeout during resource shutdown")
+        
+        # Disconnect OPC UA client
+        if opcua_manager:
+            try:
+                await opcua_manager.disconnect()
+            except Exception as e:
+                logger.error(f"Error disconnecting OpcUaManager: {e}", exc_info=True)
+        
         logger.info("Application shutdown completed.")
 
 async def main():
@@ -99,16 +123,33 @@ async def main():
                     if not tasks_running or config_updated or mode_changed:
                         if tasks_running:
                             logger.info(f"Mode changed to {operation_mode.name} or config updated: Restarting resources.")
-                            await manage_resources_context.__aexit__(None, None, None)
-                            tasks_running = False
+                            try:
+                                await manage_resources_context.__aexit__(None, None, None)
+                            except Exception as e:
+                                logger.error(f"Error shutting down resources: {e}", exc_info=True)
+                                logger.error(f"Error shutting down resources: {e}", exc_info=True)
+                                # Reset context variables after exit
+                                output_tstore = None
+                                opcua_manager = None
+                                opcua_task = None
+                                tstore_task = None
+                                tasks_running = False
                         logger.info(f"Entering {operation_mode.name} mode: Starting resources.")
-                        manage_resources_context = manage_resources()
-                        output_tstore, opcua_manager, opcua_task, tstore_task = await manage_resources_context.__aenter__()
-                        tasks_running = True
+                        try:
+                            manage_resources_context = manage_resources()
+                            output_tstore, opcua_manager, opcua_task, tstore_task = await manage_resources_context.__aenter__()
+                            tasks_running = True
+                        except Exception as e:
+                            logger.error(f"Failed to start resources in {operation_mode.name} mode: {e}", exc_info=True)
+                            await asyncio.sleep(5)  # Retry after delay
+                            continue
                 elif operation_mode == OperationMode.CONFIG:
                     if tasks_running:
                         logger.info("Entering CONFIG mode: Stopping resources.")
-                        await manage_resources_context.__aexit__(None, None, None)
+                        try:
+                            await manage_resources_context.__aexit__(None, None, None)
+                        except Exception as e:
+                            logger.error(f"Error shutting down resources: {e}", exc_info=True)
                         tasks_running = False
                         output_tstore = None
                         opcua_manager = None
@@ -126,8 +167,10 @@ async def main():
         logger.info("Main loop cancelled.")
     finally:
         if tasks_running and manage_resources_context:
-            await manage_resources_context.__aexit__(None, None, None)
-        # Shut down Uvicorn server
+            try:
+                await manage_resources_context.__aexit__(None, None, None)
+            except Exception as e:
+                logger.error(f"Error during final resource shutdown: {e}", exc_info=True)
         await server.shutdown()
         uvicorn_task.cancel()
         await asyncio.gather(uvicorn_task, return_exceptions=True)

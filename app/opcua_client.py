@@ -438,33 +438,25 @@ class OpcUaManager:
     
     async def disconnect(self):
         """
-        Disconnect the client and log detailed information about the disconnection process.
+        Disconnect the client and make sure we can always return promptly.
         """
         if not self.client or self.state == ConnectionState.DISCONNECTED:
             logger.debug("Client already disconnected or not initialized.")
             return
-        
+
+        logger.info(f"Disconnecting from {self.config.get('opcua_endpoint_url')}. Current state: {self.state}")
+
+        # Drop subscription references immediately (we won’t await their .delete())
+        self.subscriptions.clear()
+
+        # Let the asyncua library clean up its own background tasks,
+        # but with a hard timeout so we never hang here.
         try:
-            logger.info(f"Disconnecting from {self.config.get('opcua_endpoint_url')}. Current state: {self.state}")
-            # Delete all active subscriptions
-            for subscription in self.subscriptions:
-                try:
-                    logger.info(f"Deleting subscription with ID {subscription.subscription_id}")
-                    await subscription.delete()
-                except Exception as e:
-                    logger.error(f"Failed to delete subscription: {e}")
-            self.subscriptions.clear()
-            await self.client.disconnect()
-            self.state = ConnectionState.DISCONNECTED
-            logger.info("Client successfully disconnected.")
-        except ua.UaStatusCodeError as ua_err:
-            self._log_ua_error(ua_err, "Failed to disconnect")
-        except ConnectionError as ce:
-            logger.error(f"Failed to disconnect due to network issue: {ce}")
-            logger.debug(f"Stack trace: {traceback.format_exc()}")
+            await asyncio.wait_for(self.client.disconnect(), timeout=3)
+        except asyncio.TimeoutError:
+            logger.warning("Timed out waiting for underlying OPC-UA client disconnect")
         except Exception as e:
-            logger.error(f"Unexpected error during disconnection: {e}. Type: {type(e).__name__}")
-            logger.debug(f"Stack trace: {traceback.format_exc()}")
+            logger.error(f"Error during client.disconnect(): {e}")
         finally:
             self.client = None
             self.state = ConnectionState.DISCONNECTED
