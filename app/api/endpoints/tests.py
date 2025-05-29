@@ -35,15 +35,16 @@ async def validate_items(request: ValidateItemsRequest):
     """
     try:
         # Use monitored_items from the request if provided, otherwise use settings
-        monitored_items = request.monitored_items or settings.OPCUA_CONFIG.get('monitored_items', [])
-        if not monitored_items:
-            raise HTTPException(status_code=400, detail="No monitored items provided or configured.")
+        monitored_items = request.model_dump()["monitored_items"]
         
         logger.info(f"Monitored items received: {monitored_items}")
 
         # Create an instance of OpcUaManager and connect a client
         manager = OpcUaManager(settings.OPCUA_CONFIG)
         client = await manager.create_client()
+
+        # Attempt to connect to the server
+        await client.connect()
         
         # Retrieve item details using the new manager method
         details = await manager.get_item_details(client, monitored_items)

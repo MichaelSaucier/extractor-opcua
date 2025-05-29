@@ -1022,9 +1022,9 @@ class OpcUaManager:
         item_details = []
 
         # Retrieve monitored items from settings
-        monitored_items = self.config.get('monitored_items', [])
+        monitored_items = monitored_items or self.config.get('monitored_items', [])
         if not monitored_items:
-            logger.warning("No monitored items found in the configuration.")
+            logger.warning("No monitored items provided or found in the configuration.")
             return item_details
 
         # Use the temporary client if provided; otherwise, fall back to the instance client
