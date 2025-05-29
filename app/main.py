@@ -18,10 +18,16 @@ logger = tlogging.get_logger(__name__)
 async def manage_resources():
     """Context manager to initialize and clean up application resources."""
     logger.info("Initializing application resources...")
+    # Initialize TStore
     output_tstore = OutputTStore(settings)
+    # Initialize OPCUA
     opcua_manager = OpcUaManager(settings.OPCUA_CONFIG)
+    
+    # Start OPCUA client
     opcua_task = asyncio.create_task(opcua_manager.start_client(output_tstore))
+    # Start TStore
     tstore_task = asyncio.create_task(output_tstore.send_data_loop())
+
     try:
         yield output_tstore, opcua_manager, opcua_task, tstore_task
     finally:
@@ -43,6 +49,7 @@ async def main():
     opcua_manager = None
     opcua_task = None
     tstore_task = None
+    previous_mode = None  
 
     # Initialize config update event
     settings.initialize_event()
@@ -84,16 +91,17 @@ async def main():
                 except asyncio.TimeoutError:
                     pass
 
+                # Detect mode change
+                mode_changed = previous_mode != operation_mode
+                previous_mode = operation_mode
+
                 if operation_mode in (OperationMode.ACTIVE, OperationMode.LOG_ONLY):
-                    if not tasks_running:
+                    if not tasks_running or config_updated or mode_changed:
+                        if tasks_running:
+                            logger.info(f"Mode changed to {operation_mode.name} or config updated: Restarting resources.")
+                            await manage_resources_context.__aexit__(None, None, None)
+                            tasks_running = False
                         logger.info(f"Entering {operation_mode.name} mode: Starting resources.")
-                        manage_resources_context = manage_resources()
-                        output_tstore, opcua_manager, opcua_task, tstore_task = await manage_resources_context.__aenter__()
-                        tasks_running = True
-                    elif config_updated:
-                        logger.info("Configuration updated. Restarting resources...")
-                        await manage_resources_context.__aexit__(None, None, None)
-                        tasks_running = False  # Reset flag after cleanup
                         manage_resources_context = manage_resources()
                         output_tstore, opcua_manager, opcua_task, tstore_task = await manage_resources_context.__aenter__()
                         tasks_running = True

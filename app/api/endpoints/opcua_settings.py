@@ -17,7 +17,7 @@ async def update_opcua_settings(new_properties: OpcuaExtractorProperties):
         except ValueError as e:
             logger.error(f"Invalid operation_mode: {new_properties.operation_mode}")
             raise HTTPException(status_code=400, detail=f"Invalid operation_mode: {e}")
-        logger.tdebug(f"OPC UA configuration loaded:\n{new_properties.model_dump_json(indent=2)}")
+
         # Update basic top-level settings
         settings.OPERATION_MODE = new_properties.operation_mode
         settings.BASE_PATH = new_properties.base_path
@@ -35,14 +35,13 @@ async def update_opcua_settings(new_properties: OpcuaExtractorProperties):
             exclude_none=True,    # drop any field whose value is None
             exclude_unset=True    # also drop any field never provided in the payload
         )
-        logger.tdebug(f"Serialized OPCUA_CONFIG: {json.dumps(settings.OPCUA_CONFIG, indent=2)}")
+        #logger.tdebug(f"Serialized OPCUA_CONFIG: {json.dumps(settings.OPCUA_CONFIG, indent=2)}")
 
         # Signal config update
         settings.initialize_event()  # Ensure event is in correct loop
         settings._config_update_event.set()
 
         logger.info(f"Settings updated in-memory: OPERATION_MODE={settings.OPERATION_MODE}")
-        logger.info(f"OPCUA Settings successfully updated at runtime: {settings.OPCUA_CONFIG}")
 
         return {"status": "success", "settings": settings.OPCUA_CONFIG}
 
