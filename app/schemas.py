@@ -85,7 +85,7 @@ class Config(BaseModel):
     monitoring_parameters: MonitoringParameters = MonitoringParameters()
     subscription_parameters: SubscriptionParameters = SubscriptionParameters()
     reconnect_error_threshold: int = 2
-    read_retry_timeout: int = 1
+    read_retry_timeout: float = 1
     read_retry_count: int = 3
     timestamp_source: TimestampSource = TimestampSource.GATHER
     workarounds: Workarounds = Workarounds()

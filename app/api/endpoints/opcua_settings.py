@@ -1,5 +1,6 @@
 import json
 from fastapi import APIRouter, HTTPException
+from pydantic import ValidationError
 from app.core.config import settings
 from app.schemas import OpcuaExtractorProperties
 from app.core.operation_mode import OperationMode
@@ -44,7 +45,29 @@ async def update_opcua_settings(new_properties: OpcuaExtractorProperties):
         logger.info(f"Settings updated in-memory: OPERATION_MODE={settings.OPERATION_MODE}")
 
         return {"status": "success", "settings": settings.OPCUA_CONFIG}
-
+    
+    except ValidationError as e:
+        # Handle Pydantic validation errors
+        error_details = [
+            {
+                "field": err["loc"][0] if err["loc"] else "unknown",
+                "error": err["msg"],
+                "input": err.get("input", "N/A")
+            }
+            for err in e.errors()
+        ]
+        logger.error(f"Validation error in update_opcua_settings: {error_details}")
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "Validation failed",
+                "details": error_details
+            }
+        )
+    except ValueError as e:
+        # Handle operation_mode or other ValueErrors
+        logger.error(f"Value error in update_opcua_settings: {str(e)}")
+        raise HTTPException(status_code=400, detail=f"Invalid input: {str(e)}")
     except Exception as e:
         logger.error(f"Failed to update OPCUA settings: {e}")
         raise HTTPException(status_code=500, detail=str(e))
