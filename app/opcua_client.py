@@ -449,8 +449,6 @@ class OpcUaManager:
         # Drop subscription references immediately (we won’t await their .delete())
         self.subscriptions.clear()
 
-        # Let the asyncua library clean up its own background tasks,
-        # but with a hard timeout so we never hang here.
         try:
             await asyncio.wait_for(self.client.disconnect(), timeout=3)
         except asyncio.TimeoutError:
