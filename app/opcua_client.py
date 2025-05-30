@@ -217,9 +217,8 @@ class SubscriptionHandler:
     https://github.com/FreeOpcUa/opcua-asyncio/blob/master/asyncua/client/client.py#L732
     """
     # We need to pass output_tstore to the SubscriptionHandler class so that it can be used inside the datachange_notification() function
-    def __init__(self, output_tstore: OutputTStore, server_name: str, config: dict, monitored_items_map: dict):
+    def __init__(self, output_tstore: OutputTStore, config: dict, monitored_items_map: dict):
         self.output_tstore = output_tstore
-        self.server_name = server_name
         self.config = config
         self.monitored_items_map = monitored_items_map
         self.additional_valid_status_codes = config.get('workarounds', {}).get('additional_valid_status_codes', [])
@@ -666,7 +665,7 @@ class OpcUaManager:
         logger.error(f"Failed to retrieve server application name after {retries} attempts.")
         return ""
 
-    async def monitor_values(self, monitored_items: list, output_tstore: OutputTStore, server_name: str):
+    async def monitor_values(self, monitored_items: list, output_tstore: OutputTStore):
         """
         Monitors OPC UA node values and logs their changes.
         """
@@ -746,8 +745,7 @@ class OpcUaManager:
                 subscription = await client.create_subscription(
                     sub_params,
                     SubscriptionHandler(
-                        output_tstore, 
-                        server_name,  
+                        output_tstore,  
                         self.config,
                         monitored_items_map
                     )
@@ -885,19 +883,14 @@ class OpcUaManager:
                 logger.error("No monitored items found. Skipping monitoring.")
                 return
             
-            # Fetch and log the server name
-            #server_name = await self.get_server_application_name()
             # TODO: REview if we need to get the server name from the configuration
-            server_name = "" # leave it empty for now
-
+            #server_name = await self.get_server_application_name()
 
             # Create and connect the OPC UA client
             await self.ensure_connected() # Ensure the client is connected
 
-            logger.info(f"Connected to OPC UA Server: {server_name}")
-
             # Monitor values for the items defined in monitored_items
-            await self.monitor_values(monitored_items, output_tstore, server_name)
+            await self.monitor_values(monitored_items, output_tstore)
 
         except asyncio.CancelledError:
             logger.error("OPC UA client task was cancelled.")
