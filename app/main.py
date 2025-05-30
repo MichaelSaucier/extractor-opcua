@@ -105,17 +105,17 @@ async def main():
                                 await manage_resources_context.__aexit__(None, None, None)
                             except Exception as e:
                                 logger.error(f"Error shutting down resources: {e}", exc_info=True)
-                                logger.error(f"Error shutting down resources: {e}", exc_info=True)
                                 # Reset context variables after exit
                                 tasks_running = False
-                        logger.info(f"Entering {operation_mode.name} mode: Starting resources.")
+                        # Add a big log message for entering a new mode
+                        logger.warning(f"=== ENTERING {operation_mode.name} MODE: STARTING RESOURCES ===")
                         async with manage_resources() as _:
                             manage_resources_context = manage_resources()
                             await manage_resources_context.__aenter__()
                             tasks_running = True
                 elif operation_mode == OperationMode.CONFIG and tasks_running:
-                    logger.info("Entering CONFIG mode: Stopping resources.")
-                    await manage_resources_context.__aexit__(None, None, None)
+                    logger.warning(f"=== ENTERING CONFIG MODE: STOPPING RESOURCES ===")
+                    await manage_resources_context.__aexit__(None, None, None)                    
                     tasks_running = False
                 previous_mode = operation_mode
                 await asyncio.sleep(1)  # Prevent CPU overuse
