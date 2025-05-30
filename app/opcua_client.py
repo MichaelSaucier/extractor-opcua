@@ -917,8 +917,9 @@ class OpcUaManager:
                 return
             
             # Fetch and log the server name
-            server_name = await self.get_server_application_name()
-
+            #server_name = await self.get_server_application_name()
+            # TODO: REview if we need to get the server name from the configuration
+            server_name = "" # leave it empty for now
 
 
             # Create and connect the OPC UA client
