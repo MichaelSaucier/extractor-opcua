@@ -244,25 +244,7 @@ class SubscriptionHandler:
         
         # Retrieve various attributes for each node
         node_id_str = str(node)  # Full NodeId string
-        namespace_index = node.nodeid.NamespaceIndex
-        identifier_type = node.nodeid.NodeIdType.name
-        identifier = node.nodeid.Identifier  # Identifier directly
-        # Cache attributes to avoid repeated server calls
-        try:
-            node_class = str((await node.read_node_class()).name)
-        except Exception as e:
-            logger.warning(f"Failed to read node class for {node_id_str}: {e}")
-            node_class = "Unknown"
-        try:
-            browse_name = str((await node.read_browse_name()).Name)
-        except Exception as e:
-            logger.warning(f"Failed to read browse name for {node_id_str}: {e}")
-            browse_name = "Unknown"
-        try:
-            display_name = str((await node.read_display_name()).Text)
-        except Exception as e:
-            logger.warning(f"Failed to read display name for {node_id_str}: {e}")
-            display_name = "Unknown"
+        #logger.tdebug(f"The node_id_str is: {node_id_str}")
 
         # Get monitored item
         item = self.monitored_items_map.get(node_id_str)
@@ -270,7 +252,6 @@ class SubscriptionHandler:
             logger.warning(f"No monitored item found for node {node_id_str}")
             return
         
-        tstore_labels = item.get('tstore_labels', {})
         # Handle timestamp source
         timestamp_source = self.config.get('timestamp_source', 'source')
         if timestamp_source == 'gather':
@@ -278,47 +259,35 @@ class SubscriptionHandler:
         elif timestamp_source == 'server':
             timestamp = data.monitored_item.Value.ServerTimestamp
         else:  # source
-            timestamp = data.monitored_item.Value.SourceTimestamp
-            
-        # Create a dictionary of tags using the retrieved attributes
-        tags = {
-            "NodeId": node_id_str,
-            "NamespaceIndex": namespace_index,
-            "IdentifierType": identifier_type,
-            "Identifier": identifier,
-            "NodeClass": node_class,
-            "BrowseName": browse_name,
-            "DisplayName": display_name
-        }
+            timestamp = data.monitored_item.Value.SourceTimestamp      
+
+        def split_nodeid_str(nodeid_str: str) -> dict:
+            """
+            Convert a NodeId string like 'ns=1;i=1450d' to {'ns': '1', 'i': '1450d'}
+            """
+            return dict(part.split("=", 1) for part in nodeid_str.split(";"))
+
+        # Extract compact labels from NodeId string
+        node_id_labels = split_nodeid_str(node_id_str)
+        tstore_labels = item.get('tstore_labels', {})
+
+        # Merge with tstore_labels from config (optional user-provided tags)
+        merged_labels = {**node_id_labels, **tstore_labels}
+
+        # Convert to string: key=value,key2=value2,...
+        labels_str = ",".join(f"{k}={v}" for k, v in merged_labels.items())
         
-        # Add server name if it exists
-        if self.server_name:
-            tags["Server"] = self.server_name
-
-        tags.update(tstore_labels) # Add default tags to the tags dictionary
-
-        # Handle optional fields
-        # fields = {}
-        # optional_fields = self.config.get('optional_fields', [])
-        # if "DataType" in optional_fields:
-        #     data_type = await node.read_data_type()
-        #     fields["DataType"] = str(data_type)
-        # if "Quality" in optional_fields:
-        #     fields["Quality"] = status_code.name      
-
-        # Join the tags into a string with key=value pairs separated by commas
-        tags_str = ",".join([f"{k}={v}" for k, v in tags.items()])
-         
+        #logger.tdebug(f"The node_id_str is: {split_nodeid_str(node_id_str)}")
         # If LOG_ONLY is True, just print or log the result
         if settings.OPERATION_MODE == OperationMode.LOG_ONLY.value:
-            logger.info(f"[LOG_ONLY] {self.dataset_name}: value={val}, timestamp={timestamp}, labels={tags_str}")
+            logger.info(f"[LOG_ONLY] {self.dataset_name}: value={val}, timestamp={timestamp}, labels={labels_str}")
         else:
             # Enqueue the data into OutputTStore    
             await self.output_tstore.enqueue_data(
                 metric=self.dataset_name,
                 value=val,
                 timestamp=timestamp,
-                labels=tags_str,
+                labels=labels_str,
                 pytz=None
             )
 
