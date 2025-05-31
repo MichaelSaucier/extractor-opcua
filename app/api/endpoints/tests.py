@@ -98,9 +98,3 @@ async def test_connection(request: TestConnectionRequest):
             status_code=500, 
             detail=f"Failed to connect to OPC UA server at {request.opcua_endpoint_url}: {str(e)}"
         )
-
-
-# Example FastAPI health check endpoint
-@router.get("/health")
-async def health_check():
-    return {"status": "OK"}

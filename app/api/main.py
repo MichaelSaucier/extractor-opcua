@@ -6,7 +6,7 @@ from app.core.config import settings
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.endpoints import tests
 from app.api.endpoints import opcua_settings
-
+from app.api.endpoints import health
 
 root_router = APIRouter()
 app = FastAPI(  title="Transpara OPC UA Extractor", 
@@ -21,8 +21,9 @@ async def root():
 
 app.include_router(tests.router)
 app.include_router(opcua_settings.router)
+app.include_router(health.router)
 app.include_router(root_router)
-        
+
 
 app.add_middleware(
     CORSMiddleware,

@@ -1,11 +1,18 @@
 import asyncio
+import logging
 import signal
 from contextlib import asynccontextmanager
-import logging
+
 import uvicorn
+
+# Application-specific imports
 from app.core.config import settings
 from app.core.operation_mode import OperationMode
 from app.opcua_client import OpcUaManager
+from app.state import app_state  # Singleton instance for managing application state
+from app.api.main import app  # Import FastAPI app
+
+# Third-party library imports
 from transpara import tlogging
 from transpara.internal.output_tstore import OutputTStore
 
@@ -26,6 +33,8 @@ async def manage_resources():
         output_tstore = OutputTStore(settings)
         opcua_manager = OpcUaManager(settings.OPCUA_CONFIG)
 
+        app_state.set_opcua_manager(opcua_manager)  # Set in AppState
+
         opcua_task = asyncio.create_task(opcua_manager.start_client(output_tstore))
         if OperationMode(settings.OPERATION_MODE) == OperationMode.ACTIVE:
             tstore_task = asyncio.create_task(output_tstore.send_data_loop())
@@ -36,6 +45,7 @@ async def manage_resources():
         raise
     finally:
         logger.info("Shutting down resources...")
+        app_state.set_opcua_manager(None)  # Clear on shutdown
         for task in (opcua_task, tstore_task):
             if task:
                 task.cancel()
@@ -70,7 +80,7 @@ async def main():
 
     # Start Uvicorn server in the same event loop
     config = uvicorn.Config(
-        "app.api.main:app",
+        app,
         host="0.0.0.0",
         port=8000,
         log_level="info",
@@ -109,10 +119,10 @@ async def main():
                                 tasks_running = False
                         # Add a big log message for entering a new mode
                         logger.warning(f"=== ENTERING {operation_mode.name} MODE: STARTING RESOURCES ===")
-                        async with manage_resources() as _:
-                            manage_resources_context = manage_resources()
-                            await manage_resources_context.__aenter__()
-                            tasks_running = True
+                        
+                        manage_resources_context = manage_resources()
+                        await manage_resources_context.__aenter__()
+                        tasks_running = True
                 elif operation_mode == OperationMode.CONFIG and tasks_running:
                     logger.warning(f"=== ENTERING CONFIG MODE: STOPPING RESOURCES ===")
                     await manage_resources_context.__aexit__(None, None, None)                    
