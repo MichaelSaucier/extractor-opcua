@@ -14,7 +14,7 @@ class SecurityPolicy(Enum):
     BASIC256 = "Basic256"    
     BASIC256SHA256 = "Basic256Sha256"
     AES128SHA256RSAOAEP = "Aes128Sha256RsaOaep"
-    AES256SHA256RSAOAEP = "Aes256Sha256RsaOaep"
+    AES256SHA256RSAPSS = "Aes256Sha256RsaPss"
 
 class TimestampSource(Enum):
     GATHER = "gather"
