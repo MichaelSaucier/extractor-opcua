@@ -29,6 +29,12 @@ import logging
 logging.getLogger('asyncua').setLevel(logging.WARNING)
 logger = tlogging.get_logger(__name__)
 
+def escape_label_value(value: str) -> str:
+    """
+    Escape commas in a label value by prefixing them with a backslash.
+    """
+    return value.replace(',', '\\,')
+
 # =======================================================================
 # ============== ENUM LOGIC (New Class) =================================
 # =======================================================================
@@ -273,8 +279,11 @@ class SubscriptionHandler:
         # Merge with tstore_labels from config (optional user-provided tags)
         merged_labels = {**node_id_labels, **tstore_labels}
 
+        # Escape commas in label values
+        escaped_labels = {k: escape_label_value(str(v)) for k, v in merged_labels.items()}
+
         # Convert to string: key=value,key2=value2,...
-        labels_str = ",".join(f"{k}={v}" for k, v in merged_labels.items())
+        labels_str = ",".join(f"{k}={v}" for k, v in escaped_labels.items())
         
         #logger.tdebug(f"The node_id_str is: {split_nodeid_str(node_id_str)}")
         # If LOG_ONLY is True, just print or log the result
