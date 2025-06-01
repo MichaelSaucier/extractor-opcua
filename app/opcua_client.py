@@ -279,7 +279,7 @@ class SubscriptionHandler:
         #logger.tdebug(f"The node_id_str is: {split_nodeid_str(node_id_str)}")
         # If LOG_ONLY is True, just print or log the result
         if settings.OPERATION_MODE == OperationMode.LOG_ONLY.value:
-            logger.info(f"[LOG_ONLY] {self.dataset_name}: value={val}, timestamp={timestamp}, labels={labels_str}")
+            logger.info(f"[LOG_ONLY] dataset_name={self.dataset_name} | value={val}, timestamp={timestamp}, labels={labels_str}")
         else:
             # Enqueue the data into OutputTStore    
             await self.output_tstore.enqueue_data(

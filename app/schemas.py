@@ -10,8 +10,11 @@ class SecurityMode(Enum):
 
 class SecurityPolicy(Enum):
     NONE = "None"
-    BASIC128RSA15_SIGN = "Basic128Rsa15_Sign"
-    BASIC256SHA256_SIGN_AND_ENCRYPT = "Basic256Sha256_SignAndEncrypt"
+    BASIC128RSA15 = "Basic128Rsa15"
+    BASIC256 = "Basic256"    
+    BASIC256SHA256 = "Basic256Sha256"
+    AES128SHA256RSAOAEP = "Aes128Sha256RsaOaep"
+    AES256SHA256RSAOAEP = "Aes256Sha256RsaOaep"
 
 class TimestampSource(Enum):
     GATHER = "gather"
