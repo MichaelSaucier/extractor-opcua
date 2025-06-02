@@ -341,7 +341,15 @@ class OpcUaManager:
         if self.force_reconnect or self.state != ConnectionState.CONNECTED:
             await self.ensure_connected()
             self.force_reconnect = False
-    
+        else:
+            try:
+                # Lightweight check to verify session is still valid
+                await self.client.get_node("i=84").read_display_name()
+            except (ua.UaStatusCodeError, asyncio.TimeoutError) as e:
+                logger.warning(f"Session validation failed: {e}. Forcing reconnect.")
+                self.force_reconnect = True
+                await self.ensure_connected()
+        
     async def ensure_connected(self):
         """
         Make sure `self.client` is connected.
@@ -433,7 +441,7 @@ class OpcUaManager:
 
         logger.info(f"Disconnecting from {self.config.get('opcua_endpoint_url')}. Current state: {self.state}")
 
-        # Drop subscription references immediately (we won’t await their .delete())
+        # Drop subscription references immediately (we won't await their .delete())
         self.subscriptions.clear()
 
         try:
@@ -824,13 +832,18 @@ class OpcUaManager:
                 while True:
                     try:
                         await asyncio.sleep(1)
-                    except ConnectionError as ce:
+                    except (
+                        ConnectionError,
+                        asyncio.TimeoutError,
+                        ua.uaerrors._auto.BadSessionNotActivated,
+                        ua.uaerrors._auto.BadSecureChannelIdInvalid
+                    ) as e:
                         self.consecutive_errors += 1
                         logger.error(
-                            f"Connection lost during monitoring: {ce}. "
+                            f"Error during monitoring: {e}. "
                             f"Consecutive errors: {self.consecutive_errors}. "
                             f"Forcing reconnect: {self.force_reconnect}"
-                        )                        
+                        )
                         self.force_reconnect = True
                         break
                     except asyncio.CancelledError:

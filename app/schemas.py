@@ -51,10 +51,10 @@ class TEnum(BaseModel):
 
 class UserIdentity(BaseModel):
     auth_method: UserIdentityType = UserIdentityType.ANONYMOUS
-    username: Optional[str] = None
-    password: Optional[str] = None
-    certificate: Optional[str] = None
-    private_key: Optional[str] = None
+    username: Optional[str] = ""
+    password: Optional[str] = ""
+    certificate: Optional[str] = ""
+    private_key: Optional[str] = ""
 
     class Config:
         use_enum_values = True
