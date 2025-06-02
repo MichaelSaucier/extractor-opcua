@@ -35,6 +35,16 @@ def escape_label_value(value: str) -> str:
     """
     return value.replace(',', '\\,')
 
+def sanitize_string(string:str) -> str:
+    
+    if not isinstance(string, str):
+        string = str(string)
+    
+    """
+    tStore does not support commas, because we use it as a label separator
+    """
+    return string.replace(',','_')
+
 # =======================================================================
 # ============== ENUM LOGIC (New Class) =================================
 # =======================================================================
@@ -280,7 +290,7 @@ class SubscriptionHandler:
         merged_labels = {**node_id_labels, **tstore_labels}
 
         # Escape commas in label values
-        escaped_labels = {k: escape_label_value(str(v)) for k, v in merged_labels.items()}
+        escaped_labels = {k: sanitize_string(str(v)) for k, v in merged_labels.items()}
 
         # Convert to string: key=value,key2=value2,...
         labels_str = ",".join(f"{k}={v}" for k, v in escaped_labels.items())
