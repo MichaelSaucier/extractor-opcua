@@ -413,13 +413,13 @@ class OpcUaManager:
                         f"Failed to connect after {retries} retries to {opcua_endpoint_url}. "
                         f"Last error: {status_code_name} ({status_code_doc})"
                     ) from ua_err
-            except ConnectionError as ce:
+            except (ConnectionError, asyncio.TimeoutError) as e:
                 self.connection_errors_count += 1
-                logger.error(
-                    f"Connection attempt {attempt}/{retries} failed due to network issue: {ce}. "
-                    f"Check network connectivity to {opcua_endpoint_url}"
+                logger.terror(
+                    f"Connection attempt {attempt}/{retries} failed: {e}. "
+                    f"Type: {type(e).__name__}. Check network connectivity to {opcua_endpoint_url}"
                 )
-                logger.debug(f"Stack trace: {traceback.format_exc()}")
+                logger.tdebug(f"Stack trace: {traceback.format_exc()}")
                 if attempt < retries:
                     delay = min(first_delay * (2 ** (attempt - 1)), 30)
                     logger.info(f"Retrying in {delay} seconds...")
@@ -428,8 +428,8 @@ class OpcUaManager:
                     self.state = ConnectionState.ERROR
                     raise RuntimeError(
                         f"Failed to connect after {retries} retries to {opcua_endpoint_url}. "
-                        f"Network error: {ce}"
-                    ) from ce
+                        f"Network error: {e}"
+                    ) from e
             except Exception as e:
                 self.connection_errors_count += 1
                 logger.error(

@@ -82,7 +82,7 @@ class Workarounds(BaseModel):
 class Config(BaseModel):
     # Connection Settings
     opcua_endpoint_url: str
-    connection_timeout_sec: int = 10
+    connection_timeout_sec: int = 30
 
     # Security Settings
     security_mode: SecurityMode = SecurityMode.NONE
