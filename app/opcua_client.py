@@ -315,22 +315,31 @@ class OpcUaManager:
     subscriptions, browsing, and other client operations.
     """
     def __init__(self, config: dict):
+        # Client and Configuration
         self.client: Client = None
         self.config = config
+
+        # Caches and Subscriptions
         self.enum_cache = {}  # Cache for Enum Mappings
         self.subscriptions = []  # Track active subscriptions
+        self.valid_node_ids = []  # Track valid node IDs
 
+        # Connection Settings
         self.connection_timeout_sec = config.get('connection_timeout_sec', 30)
+        self.state = ConnectionState.DISCONNECTED  # Tracking the connection state
+        self.force_reconnect = False  # Force a reconnect to the server
 
-        self.state = ConnectionState.DISCONNECTED # tracking the connection state
-        self.force_reconnect = False # force a reconnect to the server
+        # Retry Logic
         self.consecutive_errors = 0  # Added for reconnection logic
         self.reconnect_error_threshold = config.get('reconnect_error_threshold', 2)
+
+        # Enum Manager
         self.enum_manager = OpcUaEnumerationsManager()
-        # Local variable counters
-        self.connection_success_count = 0
-        self.connection_errors_count = 0
-        self.data_points_count = 0
+
+        # Local Variable Counters
+        self.connection_success_count = 0  # Tracks the number of successful connection attempts to the OPC UA server
+        self.connection_errors_count = 0  # Tracks the number of failed connection attempts to the OPC UA server
+        self.data_points_count = 0  # Tracks the number of data points processed by the client
 
     async def ensure_session(self):
         """
@@ -368,6 +377,15 @@ class OpcUaManager:
         for attempt in range(1, retries + 1):
             try:
                 logger.tdebug(f"Trying to connect to {opcua_endpoint_url} ...")
+                logger.tdebug(
+                    f"State: {self.state},\n"
+                    f"Force Reconnect: {self.force_reconnect},\n"
+                    f"Consecutive Errors: {self.consecutive_errors},\n"
+                    f"Reconnect Error Threshold: {self.reconnect_error_threshold},\n"
+                    f"Connection Success Count: {self.connection_success_count},\n"
+                    f"Connection Errors Count: {self.connection_errors_count},\n"
+                    f"Data Points Count: {self.data_points_count}"
+                )
                 await self.client.connect()
                 self.state = ConnectionState.CONNECTED
                 self.connection_success_count += 1
@@ -441,8 +459,10 @@ class OpcUaManager:
 
         logger.info(f"Disconnecting from {self.config.get('opcua_endpoint_url')}. Current state: {self.state}")
 
-        # Drop subscription references immediately (we won't await their .delete())
+        # Clear subscription references and valid node IDs immediately
+        # Note: We won't await the .delete() method for subscriptions
         self.subscriptions.clear()
+        self.valid_node_ids.clear()
 
         try:
             await asyncio.wait_for(self.client.disconnect(), timeout=3)
@@ -642,7 +662,7 @@ class OpcUaManager:
                 logger.info(f"Applied security policy: {security_policy}, mode: {security_mode}")
             else: 
                 logger.warning("No security policy specified for Certificate authentication; connection may be insecure")
-                   
+                
             return client   
         except ConnectionError as ce:
             logger.error(f"Connection error: {ce}")
@@ -733,15 +753,18 @@ class OpcUaManager:
 
                 # Check each node before subscribing
                 logger.info("Starting node validation")
-                nodes = []
-                valid_node_ids = []
+                valid_nodes = []
+                
+                # Clear previous valid node IDs
+                self.valid_node_ids.clear()
+
                 for node_id in node_ids:
                     try:
                         node = self.client.get_node(node_id)
                         display_name = await node.read_display_name()
                         logger.info(f"Node {node_id} is valid. Display name: {display_name.Text}")
-                        nodes.append(node)
-                        valid_node_ids.append(node_id)
+                        valid_nodes.append(node)
+                        self.valid_node_ids.append(node_id)
                     except ua.UaStringParsingError as e:
                         logger.error(f"Invalid node ID {node_id}: {e}. Skipping this node.")
                         continue
@@ -756,9 +779,9 @@ class OpcUaManager:
                         logger.debug(f"Stack trace: {traceback.format_exc()}")
                         continue
 
-                if not nodes:
+                if not valid_nodes:
                     logger.error(f"No valid nodes to monitor. Node IDs: {node_ids}")
-                    return
+                    return # Exit without incrementing consecutive_errors
                 # Proceed to subscribe to valid nodes only
                 # Create subscription parameters
                 sub_params = ua.CreateSubscriptionParameters()
@@ -780,7 +803,7 @@ class OpcUaManager:
                 logger.info(f"Created subscription with ID {subscription.subscription_id}")
                 self.subscriptions.append(subscription)
 
-                for node in nodes:
+                for node in valid_nodes:
                     # Check if the node is an enumeration node
                     node_id = str(node)
                     item = monitored_items_map.get(node_id)
@@ -821,12 +844,14 @@ class OpcUaManager:
                         await asyncio.sleep(0.1)  # Prevent overwhelming the server
                     except ua.UaStatusCodeError as ua_err:
                         self._log_ua_error(ua_err, f"Failed to subscribe to node {node_id}")
+                        self.valid_node_ids.remove(node_id)  # Remove from valid_node_ids on failure
                         continue
                     except Exception as e:
                         logger.error(
                             f"Failed to subscribe to node {node_id}: {e}. Type: {type(e).__name__}"
                         )
                         logger.debug(f"Stack trace: {traceback.format_exc()}")
+                        self.valid_node_ids.remove(node_id)  # Remove from valid_node_ids on failure
                         continue
                 # Keep subscription alive
                 while True:
@@ -1100,5 +1125,5 @@ class OpcUaManager:
             details_str = ", ".join(f"{k}={v}" for k, v in extra_details.items())
             error_msg += f" ({details_str})"
         
-        logger.error(error_msg)
+        logger.terror(error_msg)
         logger.debug(f"Stack trace: {traceback.format_exc()}")
