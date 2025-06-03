@@ -80,22 +80,36 @@ class Workarounds(BaseModel):
         use_enum_values = True
 
 class Config(BaseModel):
+    # Connection Settings
     opcua_endpoint_url: str
+    connection_timeout_sec: int = 10
+
+    # Security Settings
     security_mode: SecurityMode = SecurityMode.NONE
     security_policy: SecurityPolicy = SecurityPolicy.NONE
     user_identity: UserIdentity = UserIdentity()
-    connection_timeout_sec: int = 10
+
+    # Monitoring and Subscription Parameters
     monitoring_parameters: MonitoringParameters = MonitoringParameters()
     subscription_parameters: SubscriptionParameters = SubscriptionParameters()
-    reconnect_error_threshold: int = 2
-    read_retry_timeout: float = 1
+
+    # Retry and Reconnection Settings
+    reconnect_error_threshold: int = 3
+    connection_retry_initial_delay: Optional[float] = 2.0  
+    connection_retry_count: Optional[int] = 3              
+    read_retry_initial_delay: Optional[float] = 2
     read_retry_count: int = 3
+
+    # Timestamp and Workarounds
     timestamp_source: TimestampSource = TimestampSource.GATHER
     workarounds: Workarounds = Workarounds()
+
+    # Monitored Items
     monitored_items: List[MonitoredItem] = []
 
     class Config:
         use_enum_values = True
+        extra = "allow" # Allow unknown fields
 
 class OpcuaExtractorProperties(BaseModel):
     log_level: str = "TDEBUG"

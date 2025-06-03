@@ -1,21 +1,22 @@
 ## OPC UA CONFIGURATION
+#opcua_endpoint_url: opc.tcp://192.168.10.110:53530/OPCUA/SimulationServer
 opcua_endpoint_url: opc.tcp://opcuademo.sterfive.com:26543
 
 ## Security mode: None, Sign, SignAndEncrypt
-# security_mode: SignAndEncrypt
+security_mode: None
 
 ## Security policy: None, Basic128Rsa15_Sign, Basic256Sha256_SignAndEncrypt, etc.
-# security_policy: Basic256Sha256
+security_policy: None
 
 ## User identity configuration
 user_identity:
   auth_method: Anonymous  # Options: Anonymous, UserName, Certificate
-  # username: user1
-  # password: password1
+  username: transpara
+  password: BorgGoesLive!22
   # certificate: "base64-encoded-cert"
   # private_key: "base64-encoded-key"
 
-connection_timeout_sec: 30
+connection_timeout_sec: 10
 
 ## Monitoring parameters
 monitoring_parameters:
@@ -27,14 +28,12 @@ subscription_parameters:
   publishing_interval: 250  # Interval in ms for publishing updates
 
 ## Reconnection and retry settings
-reconnect_error_threshold: 2  # Number of consecutive errors before forcing reconnect
-read_retry_timeout: 1      # Timeout between read retries (seconds)
+reconnect_error_threshold: 2 # Number of consecutive errors before forcing reconnect
+connection_retry_initial_delay: 2    # Timeout between connection retries (seconds)
+connection_retry_count: 3          # Number of connection retries
+read_retry_initial_delay: 2          # Timeout between read retries (seconds)
 read_retry_count: 3          # Number of read retries
 
-## Optional fields to include in metrics
-# optional_fields:
-#   - DataType  # Include OPC UA data type
-#   - Quality   # Include OPC UA status code
 
 ## Timestamp source: gather, server, source
 timestamp_source: source
@@ -50,13 +49,15 @@ workarounds:
 # sampling_interval - Interval in ms for sampling node values (optional)
 ## Monitored items (individual nodes)
 monitored_items:
-  - node_id: "ns=1;i=1450d"
-    tstore_labels:
-      source: "opcua_server"
-      location: "caracas"
-    sampling_interval: 1000
-  - node_id: "ns=1;s=FanSpeed"
-  - node_id: "ns=1;s=Pressure"
-  - node_id: "ns=1;s=PumpSpeed"
-  - node_id: "ns=1;s=Temperature"
+  - node_id: "ns=3;s=test,1234,hello"
+  - node_id: "ns=3;i=1007"
+  # - node_id: "ns=1;i=1450d"
+  #   tstore_labels:
+  #     source: "opcua_server"
+  #     location: "caracas"
+  #   sampling_interval: 1000
+  # - node_id: "ns=1;s=FanSpeed"
+  # - node_id: "ns=1;s=Pressure"
+  # - node_id: "ns=1;s=PumpSpeed"
+  # - node_id: "ns=1;s=Temperature"
   - node_id: "ns=1;s=TemperatureAnalogItem"

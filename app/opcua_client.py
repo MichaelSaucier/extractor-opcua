@@ -1,4 +1,5 @@
 # Standard library imports
+import random
 import asyncio, socket
 import base64
 import datetime
@@ -371,8 +372,8 @@ class OpcUaManager:
         if not self.client:
             self.client = await self.create_client()
         opcua_endpoint_url = self.config.get('opcua_endpoint_url')
-        retries = self.config.get("connection_retries", 3)
-        first_delay = self.config.get("connection_retry_delay", 2)
+        retries = self.config.get("connection_retry_count", 3)
+        first_delay = self.config.get("connection_retry_initial_delay", 2)
         self.state = ConnectionState.CONNECTING  # Set transitional state
         for attempt in range(1, retries + 1):
             try:
@@ -681,8 +682,8 @@ class OpcUaManager:
         """
         logger.tdebug("Getting server application name")
         uri = self.config.get("opcua_endpoint_url", "opc.tcp://localhost:4840")
-        retries = self.config.get("connection_retries", 3)
-        first_delay = self.config.get("connection_retry_delay", 2)  # seconds
+        retries = self.config.get("connection_retry_count", 3)
+        first_delay = self.config.get("connection_retry_initial_delay", 2)  # seconds
 
         for attempt in range(1, retries + 1):
             try:
@@ -718,7 +719,7 @@ class OpcUaManager:
         """
         subscription = None  # Initialize subscription to avoid referencing before assignment
         retries = self.config.get('read_retry_count', 3)
-        retry_timeout = self.config.get('read_retry_timeout', 2)  # seconds
+        retry_timeout = self.config.get('read_retry_initial_delay', 2)  # seconds
         workarounds = self.config.get('workarounds', {})
         use_unregistered_reads = workarounds.get('use_unregistered_reads', False)
         additional_valid_status_codes = workarounds.get('additional_valid_status_codes', [])
@@ -902,7 +903,8 @@ class OpcUaManager:
                 )
                 logger.debug(f"Stack trace: {traceback.format_exc()}")
                 if attempt < retries - 1:
-                    await asyncio.sleep(retry_timeout)
+                    delay = min(retry_timeout * (2 ** attempt), 30) + random.uniform(0, 0.1)
+                    await asyncio.sleep(delay)
                 continue
             else:
                 # Reset error counter on success
