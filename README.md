@@ -2,36 +2,50 @@
 
 ```mermaid
 graph TD
-    A[Start Application] --> B{Validate Operation Mode}
-    B -->|Valid: ACTIVE or LOG_ONLY| C[Initialize Resources]
-    B -->|Valid: CONFIG| D[Log Config Mode and Exit]
-    B -->|Invalid| E[Log Error and Exit]
-    
-    C --> F[Create OpcUaManager]
-    F --> G[Create OutputTStore]
-    F --> H[Start OPC UA Client Task]
-    G --> I[Start TStore Send Data Loop]
-    
-    H --> J{Connect to OPC UA Server}
-    J -->|Success| K[State: Connected<br>connection_success_count++]
-    J -->|Failure| L{Retry Connection<br>connection_errors_count++}
-    L -->|Max Retries Exceeded| M[Log Error and Exit]
-    L -->|Retry| J
-    
-    K --> N[Monitor Nodes]
-    N --> O{Subscribe to Nodes}
-    O -->|Success| P[State: Monitoring<br>consecutive_errors = 0]
-    O -->|Failure| Q{Retry Subscription<br>consecutive_errors++}
-    Q -->|force_reconnect=True or<br>consecutive_errors >= threshold| J
-    Q -->|Retry| O
-    
-    P --> R[Receive Data Changes]
-    R -->|LOG_ONLY| S[Log Data]
-    R -->|ACTIVE| T[Enqueue Data to TStore]
-    T --> I
-    
-    R -->|Connection Lost| U[force_reconnect=True<br>consecutive_errors++]
-    U --> J
+    A[Start Application<br>File: main.py<br>Function: main] --> B{Validate Operation Mode<br>File: main.py<br>Class: OperationMode}
+    B -->|Valid: ACTIVE or LOG_ONLY| C[Initialize Resources<br>File: main.py<br>Function: manage_resources]
+    B -->|Valid: CONFIG| D[Log Config Mode and Exit<br>File: main.py]
+    B -->|Invalid| E[Log Error and Exit<br>File: main.py]
+
+    C --> F[Create OpcUaManager<br>File: opcua_client.py<br>Class: OpcUaManager]
+    C --> G[Create OutputTStore<br>File: output_tstore.py<br>Class: OutputTStore]
+    F --> H[Set OpcUaManager in AppState<br>File: state.py<br>Class: AppState]
+    F --> I[Start OPC UA Client Task<br>File: opcua_client.py<br>Function: start_client]
+    G --> J[Start TStore Send Data Loop<br>File: output_tstore.py<br>Function: send_data_loop]
+
+    I --> K{Check Server Availability<br>File: opcua_client.py<br>Function: check_server_availability}
+    K -->|Success| L{Connect to OPC UA Server<br>File: opcua_client.py<br>Function: ensure_connected}
+    K -->|Failure| M{Retry Connection<br>connection_errors_count++}
+    M -->|Max Retries Exceeded<br>connection_retry_count| N[Log Error and Exit<br>File: opcua_client.py]
+    M -->|Retry| K
+
+    L -->|Success| O[State: CONNECTED<br>connection_success_count++<br>File: opcua_client.py]
+    L -->|Failure| M
+
+    O --> P[Validate Nodes<br>File: opcua_client.py<br>Function: monitor_values]
+    P --> Q{Check for Enumeration Nodes<br>File: opcua_client.py<br>Class: OpcUaEnumerationsManager}
+    Q -->|Is Enumeration| R[Process Enum and Cache<br>File: opcua_client.py<br>Function: process_node_as_enum]
+    Q -->|Not Enumeration| S[Subscribe to Nodes<br>File: opcua_client.py<br>Function: monitor_values]
+    R --> S
+
+    S -->|Success| T[State: Monitoring<br>consecutive_errors = 0<br>File: opcua_client.py]
+    S -->|Failure| U{Retry Subscription<br>consecutive_errors++<br>File: opcua_client.py}
+    U -->|force_reconnect=True or<br>consecutive_errors >= reconnect_error_threshold| K
+    U -->|Retry<br>read_retry_count| S
+
+    T --> V[Receive Data Changes<br>File: opcua_client.py<br>Class: SubscriptionHandler]
+    V -->|LOG_ONLY| W[Log Data<br>File: opcua_client.py<br>Function: datachange_notification]
+    V -->|ACTIVE| X[Enqueue Data to TStore<br>File: opcua_client.py<br>Function: datachange_notification]
+    X --> J
+
+    V -->|Connection Lost| Y[force_reconnect=True<br>consecutive_errors++<br>File: opcua_client.py]
+    Y --> K
+
+    subgraph Configuration Updates
+        Z[Detect Config Update<br>File: main.py<br>Function: wait_for_config_update]
+        Z -->|Config Changed| AA[Restart Resources<br>File: main.py<br>Function: manage_resources]
+        AA --> C
+    end
 
 ```
 
