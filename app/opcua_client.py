@@ -5,7 +5,7 @@ import base64
 import datetime
 import os
 import traceback
-from pprint import pformat
+from urllib.parse import urlparse
 
 # Third-party library imports
 from asyncua import Client, ua
@@ -310,6 +310,19 @@ class SubscriptionHandler:
                 pytz=None
             )
 
+    def status_change_notification(self, status: ua.StatusChangeNotification):
+        """Handle subscription status changes."""
+        status_code = status.Status  # Extract StatusCode
+        if status_code.is_bad():
+            logger.error(f"Subscription status error: {status_code.name} ({status_code.value})")
+            if status_code.value in (
+                ua.StatusCodes.BadNoSubscription,
+                ua.StatusCodes.BadSessionClosed,
+                ua.StatusCodes.BadSessionNotActivated,
+                ua.StatusCodes.BadSubscriptionIdInvalid,
+                ua.StatusCodes.BadSessionIdInvalid
+            ):
+                raise ua.uaerrors.UaStatusCodeError(status_code.value)  # Trigger reconnect
 class OpcUaManager:
     """
     OpcUaManager encapsulates the OPC UA connection setup, security configuration,
@@ -319,6 +332,7 @@ class OpcUaManager:
         # Client and Configuration
         self.client: Client = None
         self.config = config
+        self.opcua_endpoint_url = config.get('opcua_endpoint_url')
 
         # Caches and Subscriptions
         self.enum_cache = {}  # Cache for Enum Mappings
@@ -341,6 +355,25 @@ class OpcUaManager:
         self.connection_success_count = 0  # Tracks the number of successful connection attempts to the OPC UA server
         self.connection_errors_count = 0  # Tracks the number of failed connection attempts to the OPC UA server
         self.data_points_count = 0  # Tracks the number of data points processed by the client
+    
+    async def check_server_availability(self, host: str, port: int, timeout: float = 2.0) -> bool:
+        """
+        A quick TCP handshake check can catch cases where the OPC UA endpoint is completely unreachable (e.g., firewall, wrong host/port)
+        """
+        logger.tdebug(f"Checking server availability for {host}:{port}...")
+        try:
+            reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
+            writer.close()
+            await writer.wait_closed()
+            logger.tdebug(f"Server {host}:{port} is available.")
+            return True
+        except socket.gaierror as e:
+            logger.terror(f"DNS resolution failed for {host}: {e}")
+            return False
+        except (asyncio.TimeoutError, ConnectionRefusedError, OSError) as e:
+            logger.warning(f"Server {host}:{port} is not available: {e}")
+            return False
+
 
     async def ensure_session(self):
         """
@@ -371,13 +404,19 @@ class OpcUaManager:
             await self.disconnect()
         if not self.client:
             self.client = await self.create_client()
-        opcua_endpoint_url = self.config.get('opcua_endpoint_url')
+
         retries = self.config.get("connection_retry_count", 3)
         first_delay = self.config.get("connection_retry_initial_delay", 2)
         self.state = ConnectionState.CONNECTING  # Set transitional state
         for attempt in range(1, retries + 1):
             try:
-                logger.tdebug(f"Trying to connect to {opcua_endpoint_url} ...")
+                # 1. Check if the server is reachable
+                url = urlparse(self.opcua_endpoint_url)
+                if not await self.check_server_availability(url.hostname, url.port or 4840):
+                    logger.warning(f"Server {url.hostname}:{url.port or 4840} unreachable, retrying...")
+                    
+                # 2. Try to connect to the server
+                logger.tdebug(f"Trying to connect to {self.opcua_endpoint_url} ...")
                 logger.tdebug(
                     f"State: {self.state},\n"
                     f"Force Reconnect: {self.force_reconnect},\n"
@@ -397,11 +436,11 @@ class OpcUaManager:
                 self._log_ua_error(
                     ua_err,
                     f"Connection attempt {attempt}/{retries} failed",
-                    extra_details={"endpoint": opcua_endpoint_url}
+                    extra_details={"endpoint": self.opcua_endpoint_url}
                 )
                 if attempt < retries:
                     delay = min(first_delay * (2 ** (attempt - 1)), 30)
-                    logger.info(f"Retrying connection to {opcua_endpoint_url} in {delay} seconds...")
+                    logger.info(f"Retrying connection to {self.opcua_endpoint_url} in {delay} seconds...")
                     await asyncio.sleep(delay)
                 else:
                     self.state = ConnectionState.ERROR
@@ -410,14 +449,14 @@ class OpcUaManager:
                     except (TypeError, AttributeError):
                         status_code_name, status_code_doc = "Unknown", f"Invalid status code: {ua_err.code}"
                     raise RuntimeError(
-                        f"Failed to connect after {retries} retries to {opcua_endpoint_url}. "
+                        f"Failed to connect after {retries} retries to {self.opcua_endpoint_url}. "
                         f"Last error: {status_code_name} ({status_code_doc})"
                     ) from ua_err
             except (ConnectionError, asyncio.TimeoutError) as e:
                 self.connection_errors_count += 1
                 logger.terror(
                     f"Connection attempt {attempt}/{retries} failed: {e}. "
-                    f"Type: {type(e).__name__}. Check network connectivity to {opcua_endpoint_url}"
+                    f"Type: {type(e).__name__}. Check network connectivity to {self.opcua_endpoint_url}"
                 )
                 logger.tdebug(f"Stack trace: {traceback.format_exc()}")
                 if attempt < retries:
@@ -427,7 +466,7 @@ class OpcUaManager:
                 else:
                     self.state = ConnectionState.ERROR
                     raise RuntimeError(
-                        f"Failed to connect after {retries} retries to {opcua_endpoint_url}. "
+                        f"Failed to connect after {retries} retries to {self.opcua_endpoint_url}. "
                         f"Network error: {e}"
                     ) from e
             except Exception as e:
@@ -444,7 +483,7 @@ class OpcUaManager:
                 else:
                     self.state = ConnectionState.ERROR
                     raise RuntimeError(
-                        f"Failed to connect after {retries} retries to {opcua_endpoint_url}. "
+                        f"Failed to connect after {retries} retries to {self.opcua_endpoint_url}. "
                         f"Unexpected error: {e}"
                     ) from e
         self.state = ConnectionState.DISCONNECTED
@@ -671,47 +710,6 @@ class OpcUaManager:
         except Exception as e:
             logger.error(f"Failed to create and connect OPC UA client: {e}")
             raise RuntimeError("Failed to create OPC UA client") from e
-
-    async def get_server_application_name(self) -> str:
-        """
-        Read the server's ApplicationName without touching the live session.
-        Retries with exponential back-off if the attempt fails.
-        
-        Returns:
-            str: The server's ApplicationName if available, else "Unknown Server".
-        """
-        logger.tdebug("Getting server application name")
-        uri = self.config.get("opcua_endpoint_url", "opc.tcp://localhost:4840")
-        retries = self.config.get("connection_retry_count", 3)
-        first_delay = self.config.get("connection_retry_initial_delay", 2)  # seconds
-
-        for attempt in range(1, retries + 1):
-            try:
-                logger.tdebug(f"Attempt {attempt} of {retries} for getting server application name")
-                tmp = Client(uri, timeout=self.connection_timeout_sec)
-                logger.tdebug(f"Connecting to temporary client")
-                edps = await tmp.connect_and_get_server_endpoints()
-                await tmp.disconnect()
-                if edps and edps[0].Server.ApplicationName:
-                    logger.info(f"Successfully retrieved server application name on attempt {attempt}/{retries}")
-                    logger.info(f"Server Application Name: {edps[0].Server.ApplicationName.Text}")
-                    return edps[0].Server.ApplicationName.Text
-            except Exception as e:
-                logger.error(f"Error getting server application name on attempt {attempt}/{retries}: {e}\n{traceback.format_exc()}")
-                if attempt < retries:
-                    delay = min(first_delay * (2 ** (attempt - 1)), 30)  # Exponential back-off, capped at 30s
-                    logger.info(f"Retrying in {delay} seconds...")
-                    await asyncio.sleep(delay)
-            finally:
-                if 'tmp' in locals():
-                    try:
-                        await tmp.disconnect()
-                        logger.tdebug("Temporary client disconnected.")
-                    except Exception as e:
-                        logger.error(f"Error disconnecting temporary client: {e}")
-
-        logger.error(f"Failed to retrieve server application name after {retries} attempts.")
-        return ""
 
     async def monitor_values(self, monitored_items: list, output_tstore: OutputTStore):
         """
@@ -943,7 +941,6 @@ class OpcUaManager:
                 return
             
             # TODO: REview if we need to get the server name from the configuration
-            #server_name = await self.get_server_application_name()
 
             # Create and connect the OPC UA client
             await self.ensure_connected() # Ensure the client is connected
