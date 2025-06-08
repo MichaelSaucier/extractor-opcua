@@ -22,36 +22,54 @@ async def liveness_probe(app_state: AppState = Depends(get_app_state)):
     try:
         operation_mode = OperationMode(settings.OPERATION_MODE)
         
-        # If in CONFIG mode, allow DISCONNECTED state
+        # Allow CONFIG mode to bypass checks
         if operation_mode == OperationMode.CONFIG:
             return {"status": "healthy", "operation_mode": operation_mode.value}
 
         # Check if OpcUaManager is initialized
         opcua_manager = app_state.get_opcua_manager()
         if opcua_manager is None:
-            logger.error("Liveness probe: OpcUaManager not initialized")
+            logger.terror("Liveness probe: OpcUaManager not initialized")
             raise HTTPException(status_code=500, detail="OpcUaManager not initialized")
 
-        # Check connection state
+        # Check for ERROR state
         if opcua_manager.state == ConnectionState.ERROR:
-            logger.error("Liveness probe: OpcUaManager in ERROR state")
+            logger.terror("Liveness probe: OpcUaManager in ERROR state")
             raise HTTPException(status_code=500, detail="OpcUaManager in ERROR state")
 
-        # Allow CONNECTING state temporarily (Kubernetes will retry)
-        if opcua_manager.state == ConnectionState.CONNECTING:
-            logger.warning("Liveness probe: OpcUaManager in CONNECTING state")
-            return {"status": "healthy", "operation_mode": operation_mode.value, "connection_state": opcua_manager.state.value}
+        # Check monitored items and subscriptions
+        monitored_items = settings.OPCUA_CONFIG.get('monitored_items', [])
+        has_monitored_items = len(monitored_items) > 0
+        has_valid_nodes = len(opcua_manager.valid_node_ids) > 0
 
-        # Check if subscriptions are active (optional, for stricter health check)
-        if not opcua_manager.subscriptions and operation_mode in (OperationMode.ACTIVE, OperationMode.LOG_ONLY):
-            logger.error("Liveness probe: No active subscriptions in ACTIVE or LOG_ONLY mode")
-            raise HTTPException(status_code=500, detail="No active subscriptions")
+        if operation_mode in (OperationMode.ACTIVE, OperationMode.LOG_ONLY):
+            if has_monitored_items and has_valid_nodes:
+                # Expect subscriptions if there are valid monitored items
+                if not opcua_manager.subscriptions:
+                    logger.terror("Liveness probe: No active subscriptions despite valid monitored items")
+                    raise HTTPException(status_code=500, detail="No active subscriptions despite valid monitored items")
+                
+            elif not has_monitored_items:
+                # No monitored items configured; application is healthy if connected or disconnected cleanly
+                logger.info("Liveness probe: No monitored items configured; subscriptions not expected")
+            elif not has_valid_nodes:
+                # Monitored items exist but none are valid; application is healthy if not in ERROR state
+                logger.info("Liveness probe: No valid nodes found; subscriptions not expected")
+
+        # Check error threshold only if not in retry loop
+        if (opcua_manager.consecutive_errors >= opcua_manager.reconnect_error_threshold and 
+            opcua_manager.state != ConnectionState.CONNECTING):
+            logger.error(f"Liveness probe: Too many consecutive errors: {opcua_manager.consecutive_errors}")
+            raise HTTPException(status_code=500, detail=f"Too many consecutive errors: {opcua_manager.consecutive_errors}")
 
         return {
             "status": "healthy",
             "operation_mode": operation_mode.value,
             "connection_state": opcua_manager.state.value,
-            "consecutive_errors": opcua_manager.consecutive_errors
+            "consecutive_errors": opcua_manager.consecutive_errors,
+            "data_points_count": opcua_manager.data_points_count,
+            "has_monitored_items": has_monitored_items,
+            "has_valid_nodes": has_valid_nodes
         }
     except Exception as e:
         logger.error(f"Liveness probe failed: {str(e)}")
