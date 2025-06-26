@@ -782,8 +782,11 @@ class OpcUaManager:
                         continue
 
                 if not valid_nodes:
-                    logger.error(f"No valid nodes to monitor. Node IDs: {node_ids}")
-                    return # Exit without incrementing consecutive_errors
+                    msg = f"No valid nodes to monitor. Node IDs: {node_ids}"
+                    logger.error(msg)
+                    # force a retry by raising
+                    raise RuntimeError(msg)
+                
                 # Proceed to subscribe to valid nodes only
                 # Create subscription parameters
                 sub_params = ua.CreateSubscriptionParameters()
