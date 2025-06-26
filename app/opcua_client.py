@@ -234,7 +234,8 @@ class SubscriptionHandler:
     https://github.com/FreeOpcUa/opcua-asyncio/blob/master/asyncua/client/client.py#L732
     """
     # We need to pass output_tstore to the SubscriptionHandler class so that it can be used inside the datachange_notification() function
-    def __init__(self, output_tstore: OutputTStore, config: dict, monitored_items_map: dict):
+    def __init__(self, manager: "OpcUaManager", output_tstore: OutputTStore, config: dict, monitored_items_map: dict):
+        self.manager = manager
         self.output_tstore = output_tstore
         self.config = config
         self.monitored_items_map = monitored_items_map
@@ -246,7 +247,6 @@ class SubscriptionHandler:
         except Exception as e:
             logger.warning(f"Failed to retrieve DATASET_NAME from config: {e}")
             raise RuntimeError("Failed to retrieve DATASET_NAME from config.") from e
-    
     async def datachange_notification(self, node: Node, val: Any, data: Any):
         """
         Callback for asyncua Subscription.
@@ -314,15 +314,18 @@ class SubscriptionHandler:
         """Handle subscription status changes."""
         status_code = status.Status  # Extract StatusCode
         if status_code.is_bad():
-            logger.error(f"Subscription status error: {status_code.name} ({status_code.value})")
+            self.manager.state = ConnectionState.ERROR
+            logger.terror(f"Subscription status error: {status_code.name} ({status_code.value})")
             if status_code.value in (
                 ua.StatusCodes.BadNoSubscription,
                 ua.StatusCodes.BadSessionClosed,
                 ua.StatusCodes.BadSessionNotActivated,
                 ua.StatusCodes.BadSubscriptionIdInvalid,
-                ua.StatusCodes.BadSessionIdInvalid
+                ua.StatusCodes.BadSessionIdInvalid,
+                ua.StatusCodes.BadShutdown
             ):
-                raise ua.uaerrors.UaStatusCodeError(status_code.value)  # Trigger reconnect
+                logger.warning(f"Critical subscription error detected: {status_code.name}. Triggering reconnect.")
+                raise ua.uaerrors.UaStatusCodeError(status_code.value)
 class OpcUaManager:
     """
     OpcUaManager encapsulates the OPC UA connection setup, security configuration,
@@ -794,6 +797,7 @@ class OpcUaManager:
                 subscription = await client.create_subscription(
                     sub_params,
                     SubscriptionHandler(
+                        self,
                         output_tstore,  
                         self.config,
                         monitored_items_map
@@ -859,6 +863,7 @@ class OpcUaManager:
                     except (
                         ConnectionError,
                         asyncio.TimeoutError,
+                        ua.uaerrors.UaStatusCodeError,
                         ua.uaerrors._auto.BadSessionNotActivated,
                         ua.uaerrors._auto.BadSecureChannelIdInvalid
                     ) as e:
@@ -872,6 +877,17 @@ class OpcUaManager:
                         break
                     except asyncio.CancelledError:
                         logger.info("Subscription task was cancelled. Exiting monitoring loop.")
+                        break
+                    except Exception as e:
+                        self.consecutive_errors += 1
+                        logger.error(
+                            f"Error during monitoring: {e}. "
+                            f"Consecutive errors: {self.consecutive_errors}. "
+                            f"Forcing reconnect: {self.force_reconnect}"
+                            f"Type: {type(e).__name__}"
+                        )
+                        logger.debug(f"Stack trace: {traceback.format_exc()}")
+                        self.force_reconnect = True
                         break
             except ua.UaStatusCodeError as ua_err:
                 self.consecutive_errors += 1
