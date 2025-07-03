@@ -34,8 +34,4 @@ jobs:
       - name: Run Semantic Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-<<<<<<< Updated upstream
         run: npx semantic-release
-=======
-        run: npx semantic-release
->>>>>>> Stashed changes
