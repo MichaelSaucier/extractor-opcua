@@ -1,0 +1,173 @@
+# .github/workflows/build-sbom.yml
+name: Build & SBOM
+
+on:
+  #push:
+  #  branches: [ main ]   # Uncomment to run automatically on pushes to main
+  workflow_dispatch:     # Allow manual runs on ANY branch from the Actions tab
+    inputs:
+      tag:
+        description: "tag to use when manual trigger of this action"
+        required: false
+        default: "kube-test"
+  release:
+    types: [published]
+
+jobs:
+  build_sbom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30        # Safety timeout so jobs don’t hang forever
+    env:
+      IMAGE_NAME: extractor-opcua  # Base name for the container image
+      REGISTRY: docker.io      # Container Registry like docker.io or ghcr.io
+      NAMESPACE: ${{ github.repository_owner }}         # default = GitHub org/user
+      OUT: artifacts           # Directory where SBOM/BOV files will be stored
+    
+    permissions:
+      contents: write          # Needed to include write for release asset uploads
+      packages: write          # Needed to push container images to registry
+
+    steps:
+
+      # Step 0. Decide TAG based on trigger type (release vs manual)
+      - name: Resolve TAG
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            echo "TAG=${{ github.event.release.tag_name }}" >> "$GITHUB_ENV"
+          else
+            # For workflow_dispatch, this will be the input (with your default applied).
+            echo "TAG=${{ github.event.inputs.tag }}" >> "$GITHUB_ENV"
+          fi
+      - run: echo "Using TAG=$TAG"
+
+
+      # Step 1. Checkout repository code
+      # Clones your GitHub repo into the runner so the Dockerfile/source are available.
+      - uses: actions/checkout@v4
+
+      # Step 2. Set up Docker Buildx
+      # Buildx is Docker’s advanced builder, required for multi-platform builds and caching.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      
+      # Step 3. Authenticate to Container Registry
+      - name: Login to GHCR
+        if: ${{ env.REGISTRY == 'ghcr.io' }}
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}         # The GitHub user or bot running this workflow
+          password: ${{ secrets.GITHUB_TOKEN }} # Ephemeral token auto-generated for each workflow run
+
+      - name: Login to Docker Hub
+        if: ${{ env.REGISTRY == 'docker.io' }}
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Step 4. Build and Push container image
+      - name: Build & Push to registry
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .  # path to Dockerfile (here the repo root)
+          platforms: linux/amd64 # build for amd64 (can add arm64 if needed)
+          push: true # true → uploads image to registry
+          tags: ${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ env.IMAGE_NAME }}:${{ env.TAG }} # image will appear <registry>/<owner>/<IMAGE>:<TAG>
+          cache-from: type=gha # reuse Docker build layers across runs (faster builds)
+          cache-to: type=gha,mode=max # store build layers in GitHub Actions cache
+
+      # Step 5. Show pushed image digest
+      # The digest is the immutable SHA256 hash of the image contents.
+      # Example: sha256:9c3e…f2a1
+      # This guarantees you’re referring to the exact same image, unlike tags which can move.
+      - name: Show pushed image digest
+        run: echo "DIGEST=${{ steps.build.outputs.digest }}"
+
+      # Step 6. Install Trivy CLI
+      # Trivy will be used to generate SBOMs and vulnerability reports from the image.
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@v0.2.4
+
+      # Step 7. Generate SBOMs and Bill of Vulnerabilities (BOV)
+      # - SPDX: Standard format for license/compliance (spdx-json)
+      # - CycloneDX: Standard format for security/scanning dashboards
+      # - BOV: Derived vulnerabilities report based on CycloneDX SBOM
+      # 
+      # We scan by digest instead of tag for immutability:
+      #   REF_BY_DIGEST = <registry>/<owner>/<image>@sha256:<digest>
+      #
+      # Example:
+      #   Tag   → ghcr.io/transpara/tsystem:kube-test-cnpg
+      #   Digest→ ghcr.io/transpara/tsystem@sha256:9c3e…f2a1
+      #
+      # The digest reference ensures the SBOM matches the exact image stored in registry.
+      - name: Generate SBOMs and BOV
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT"
+
+          IMAGE_REF="${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ env.IMAGE_NAME }}"
+          DIGEST="${{ steps.build.outputs.digest }}"       # e.g., sha256:9c3e...f2a1
+          ID="${DIGEST#sha256:}"                           # strip "sha256:" for clean filenames
+          REF_BY_DIGEST="${IMAGE_REF}@${DIGEST}"           # correct ref: image@sha256:<hash>
+          FILE_BASENAME="${{ env.IMAGE_NAME }}_${ID}"
+
+          echo "[INFO] Scanning ${REF_BY_DIGEST}"
+
+          # --- SBOMs (no vulnerabilities embedded) ---
+          echo "[SBOM] SPDX (JSON)"
+          trivy image "${REF_BY_DIGEST}" --format spdx-json \
+            -o "$OUT/${FILE_BASENAME}.sbom.spdx.json"
+
+          echo "[SBOM] CycloneDX (JSON)"
+          trivy image "${REF_BY_DIGEST}" --format cyclonedx \
+            -o "$OUT/${FILE_BASENAME}.sbom.cdx.json"
+
+          # --- CycloneDX WITH vulnerabilities embedded ---
+          # This runs the vulnerability scanner and serializes results into CycloneDX as `vulnerabilities[]`
+          # Tip: keep exit-code at 0 so the job doesn't fail on findings; tune severity as you prefer.
+          echo "[SBOM] CycloneDX (JSON) WITH vulnerabilities"
+          trivy image "${REF_BY_DIGEST}" \
+            --format cyclonedx \
+            --output "$OUT/${FILE_BASENAME}.sbom.cdx.vuln.json" \
+            --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
+            --exit-code 0
+
+          # --- BOV derived from the CycloneDX SBOM (components-only) ---
+          echo "[BOV] From CycloneDX SBOM -> JSON"
+          trivy sbom "$OUT/${FILE_BASENAME}.sbom.cdx.json" --format json \
+            -o "$OUT/${FILE_BASENAME}.bov.json"
+      
+      # Step 9. Zip SBOM/BOV files for release
+      - name: Zip SBOM/BOV files
+        if: ${{ github.event_name == 'release' }}
+        run: |
+          zip -r ${{ env.OUT }}/${{ env.IMAGE_NAME }}_sbom_bov_${{ env.TAG }}.zip ${{ env.OUT }}/*
+          if [ ! -f "${{ env.OUT }}/${{ env.IMAGE_NAME }}_sbom_bov_${{ env.TAG }}.zip" ]; then
+            echo "Error: Failed to create zip file"
+            exit 1
+          fi
+
+      # Step 10. Upload SBOM/BOV to release
+      - name: Upload SBOM/BOV to release
+        if: ${{ github.event_name == 'release' }}
+        uses: actions/upload-release-asset@v1
+        with:
+          upload_url: ${{ github.event.release.upload_url }}
+          asset_path: ${{ env.OUT }}/${{ env.IMAGE_NAME }}_sbom_bov_${{ env.TAG }}.zip
+          asset_name: ${{ env.IMAGE_NAME }}_sbom_bov_${{ env.TAG }}.zip
+          asset_content_type: application/zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Step 11. Upload artifacts to GitHub
+      # Makes SBOM/BOV files downloadable from the Actions run summary.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom-bov
+          path: ${{ env.OUT }}/*
+          retention-days: 14

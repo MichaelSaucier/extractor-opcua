@@ -51,10 +51,10 @@ async def liveness_probe(app_state: AppState = Depends(get_app_state)):
                 
             elif not has_monitored_items:
                 # No monitored items configured; application is healthy if connected or disconnected cleanly
-                logger.info("Liveness probe: No monitored items configured; subscriptions not expected")
+                logger.tdebug("Liveness probe: No monitored items configured; subscriptions not expected")
             elif not has_valid_nodes:
                 # Monitored items exist but none are valid; application is healthy if not in ERROR state
-                logger.info("Liveness probe: No valid nodes found; subscriptions not expected")
+                logger.tdebug("Liveness probe: No valid nodes found; subscriptions not expected")
 
         # Check error threshold only if not in retry loop
         if (opcua_manager.consecutive_errors >= opcua_manager.reconnect_error_threshold and 
