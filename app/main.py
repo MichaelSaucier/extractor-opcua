@@ -41,7 +41,7 @@ async def manage_resources():
 
         yield output_tstore, opcua_manager, opcua_task, tstore_task
     except Exception as e:
-        logger.error(f"Error initializing resources: {e}", exc_info=True)
+        logger.terror(f"Error initializing resources: {e}", exc_info=True)
         raise
     finally:
         logger.info("Shutting down resources...")
@@ -52,7 +52,7 @@ async def manage_resources():
         try:
             await asyncio.wait([t for t in (opcua_task, tstore_task) if t], timeout=5.0)
         except asyncio.TimeoutError:
-            logger.error("Timeout during shutdown")
+            logger.terror("Timeout during shutdown")
         
         if opcua_manager:
             await opcua_manager.disconnect()
@@ -114,7 +114,7 @@ async def main():
                             try:
                                 await manage_resources_context.__aexit__(None, None, None)
                             except Exception as e:
-                                logger.error(f"Error shutting down resources: {e}", exc_info=True)
+                                logger.terror(f"Error shutting down resources: {e}", exc_info=True)
                                 # Reset context variables after exit
                                 tasks_running = False
                         # Add a big log message for entering a new mode
@@ -130,10 +130,10 @@ async def main():
                 previous_mode = operation_mode
                 await asyncio.sleep(1)  # Prevent CPU overuse
             except ValueError as e:
-                logger.error(f"Invalid operation mode: {settings.OPERATION_MODE}")
+                logger.terror(f"Invalid operation mode: {settings.OPERATION_MODE}")
                 await asyncio.sleep(5)
             except Exception as e:
-                logger.error(f"Error in main loop: {e}", exc_info=True)
+                logger.terror(f"Error in main loop: {e}", exc_info=True)
                 await asyncio.sleep(5)
     except asyncio.CancelledError:
         logger.info("Main loop cancelled.")
@@ -142,7 +142,7 @@ async def main():
             try:
                 await manage_resources_context.__aexit__(None, None, None)
             except Exception as e:
-                logger.error(f"Error during final resource shutdown: {e}", exc_info=True)
+                logger.terror(f"Error during final resource shutdown: {e}", exc_info=True)
         await server.shutdown()
         uvicorn_task.cancel()
         await asyncio.gather(uvicorn_task, return_exceptions=True)
