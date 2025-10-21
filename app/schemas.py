@@ -116,7 +116,7 @@ class OpcuaExtractorProperties(BaseModel):
     dataset_name: str = "OPCUA_EXTRACTOR"
     operation_mode: OperationMode = OperationMode.CONFIG
     base_path: str = "/api/v1"
-    tstore_api_url: str = "http://192.168.10.100/tstore/"
+    tstore_api_url: str = "http://192.168.20.100/tstore/"
     tstore_flush_interval_seconds: int = 10
     tstore_flush_size: int = 50
     output_batch_size: int = 5
